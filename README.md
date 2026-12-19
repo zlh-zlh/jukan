@@ -87,12 +87,26 @@ npx electron .
 
 ## 自行构建
 
+发布版源码 ZIP（`jukan-1.6.7-完整打包版.zip`）里已经随附一份 Electron 运行时（`electron/`，约 274MB），
+解压后在任意 Debian/Ubuntu/Mint 机器上都能直接打包，不需要安装聚看、不需要联网装依赖：
+
 ```bash
-SRC_ELECTRON=/opt/jukan/electron bash build/build-deb.sh 1.6.7
+unzip jukan-1.6.7-完整打包版.zip
+cd jukan-1.6.7
+bash build/build-deb.sh 1.6.7
 # 产物：build/jukan_1.6.7_amd64.deb
 ```
 
-`SRC_ELECTRON` 指向一份已安装的 Electron 运行时目录（用于随包分发）。
+`build-deb.sh` 找 Electron 运行时的顺序：
+1. 环境变量 `SRC_ELECTRON=/path/to/electron`（显式指定，优先）
+2. 源码包自带的 `./electron/`
+3. 本机已安装的 `/opt/jukan/electron`
+4. 旧环境里的 B站客户端运行时（仅供老机器兼容）
+
+构建只需要 `bash`、`dpkg-deb`、`cp`、`du`（`dpkg-deb` 属于 Debian 系自带的 `dpkg` 包）。
+
+> `node_modules/`（electron-builder 等，约 97MB）只有 `build/build-win.sh` 打 Windows 包时才需要，
+> 打 deb 不需要，所以没有放进源码 ZIP。
 
 ---
 

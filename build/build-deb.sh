@@ -10,14 +10,23 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAGE="$ROOT/build/stage"
 OUT="$ROOT/build/${PKG}_${VERSION}_amd64.deb"
 
-# Electron 运行时的来源：当前系统里 B站客户端带的那一份（打包完成后与它无关）
-SRC_ELECTRON="${SRC_ELECTRON:-/opt/apps/io.github.msojocs.bilibili/files/bin/electron}"
+# Electron 运行时的来源（按顺序找第一个可用的）：
+#   1) 环境变量 SRC_ELECTRON=/path/to/electron
+#   2) 源码包自带的 electron/（发布版 ZIP 里随附一份，解压即可直接打包）
+#   3) 本机已安装的 /opt/jukan/electron
+#   4) 老环境里 B站客户端带的那一份
+if [ -z "${SRC_ELECTRON:-}" ]; then
+  for cand in "$ROOT/electron" "/opt/jukan/electron" "/opt/apps/io.github.msojocs.bilibili/files/bin/electron"; do
+    if [ -x "$cand/electron" ]; then SRC_ELECTRON="$cand"; break; fi
+  done
+fi
 
-if [ ! -x "$SRC_ELECTRON/electron" ]; then
-  echo "找不到 Electron 运行时：$SRC_ELECTRON" >&2
+if [ -z "${SRC_ELECTRON:-}" ] || [ ! -x "$SRC_ELECTRON/electron" ]; then
+  echo "找不到 Electron 运行时：${SRC_ELECTRON:-（未找到）}" >&2
   echo "可用 SRC_ELECTRON=/path/to/electron bash build/build-deb.sh 指定" >&2
   exit 1
 fi
+echo "==> Electron 运行时来源：$SRC_ELECTRON"
 
 echo "==> 准备 $STAGE（就地覆盖，不删目录）"
 mkdir -p "$STAGE"/DEBIAN \

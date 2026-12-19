@@ -289,9 +289,13 @@ npx electron .
 
 ```bash
 cd /path/to/video-hub
-SRC_ELECTRON=/opt/jukan/electron bash build/build-deb.sh 1.6.7
+bash build/build-deb.sh 1.6.7
 # 产物：build/jukan_1.6.7_amd64.deb
 ```
+
+`build-deb.sh` 会按顺序找 Electron 运行时：环境变量 `SRC_ELECTRON` → 源码包自带的 `./electron/` →
+本机 `/opt/jukan/electron` → 旧环境 B站运行时。发布版源码 ZIP 已随附 `electron/`（约 274MB），
+解压即可直接打包，无需另装任何依赖（只要系统有 `dpkg-deb`）。
 
 注意：`build-deb.sh` 里的 `build/stage` 是**就地覆盖、不删目录**。如果删除了某个平台/
 某个资源文件，要先把 `build/stage/opt/jukan/app/` 里的旧副本删掉再重打，否则残留文件
