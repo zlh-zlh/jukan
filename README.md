@@ -96,6 +96,37 @@ SRC_ELECTRON=/opt/jukan/electron bash build/build-deb.sh 1.6.7
 
 ---
 
+## 测试环境与兼容性
+
+### 实际运行 / 验证过的系统
+
+| 项目 | 实际环境 |
+|---|---|
+| 操作系统 | **Linux Mint 27（Adrien）** x86_64，Cinnamon 桌面，X11 会话 |
+| 内核 | Linux 7.0.0-48-generic |
+| 硬件 | AMD Ryzen 7 8745HS（Radeon 780M 核显）+ AMD Radeon RX 7600 独显 |
+| 运行时 | Electron 45.5.0 / Chromium 156（随包分发） |
+| 验证内容 | deb 安装与 1.6.7 运行、五平台页面加载与切换、独立视频窗口、抖音页内播放、优酷验证保活、爱奇艺适配、素材预缓存、硬解三档（`video_decode: enabled / disabled_software`）、账号管理、日志与设置全部页面、Ctrl+Shift+S 存图、Alt+1…5 切换 |
+
+> 开发与自动化测试（隔离 HOME 下的真实 Electron 实例）均在上述同一台机器完成，**没有**在 Windows / macOS 上实测过。
+
+### 理论上可以使用的系统
+
+- **deb 系 Linux x86_64（有实机验证的一类）**：Linux Mint 22/27、Ubuntu 24.04 / 26.04 及更新版本、Debian 13 及更新版本、Linux Mint Debian Edition 等。
+  - 依赖写法已兼容 t64 过渡（`libgtk-3-0t64 | libgtk-3-0`、`libasound2t64 | libasound2` 等），新旧包名都能装。
+  - 随包 Electron 运行时需要的 glibc 符号最高为 **2.25**；保守估计 **glibc ≥ 2.28**（Debian 10+、Ubuntu 20.04+）即可运行。更老的系统（Ubuntu 18.04、UOS 20、Deepin 20 等 glibc 2.27/2.28 边缘版本）**未实测**，可能需要自行补齐依赖或升级系统。
+- **其它发行版（Fedora / Arch / openSUSE 等）**：没有提供 rpm / 其它包格式，**未测试**。理论上可手动解压 deb 并把 `/opt/jukan/electron/electron` 当普通 Electron 运行时用，但需要自行准备 GTK3、NSS、ALSA、GBM 等运行库，不保证可用。
+- **Wayland 会话**：预计通过 XWayland 可运行，**未实测**（实机为 X11）。
+- **硬件解码**：AMD / Intel 走 Mesa VA-API，NVIDIA 需 `libva-nvidia-driver`（deb 的 `Recommends` 已列出）；其它机器若显示软解，可在「设置 → 播放」看 VA 探测提示，缺驱动时补装即可。
+- **Windows / macOS**：代码里有少量平台分支（登录项、路径），但**没有构建脚本，也没有测试**，不承诺可用。
+
+### 安装包校验
+
+- 文件名：`jukan_1.6.7_amd64.deb`（约 94MB，下载见 GitHub Releases）
+- SHA-256 见对应 Release 说明。
+
+---
+
 ## 目录结构
 
 ```
