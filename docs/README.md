@@ -289,7 +289,7 @@ npx electron .
 
 ```bash
 cd /path/to/video-hub
-SRC_ELECTRON=/opt/jukan/electron bash build/build-deb.sh 1.6.6
+SRC_ELECTRON=/opt/jukan/electron bash build/build-deb.sh 1.6.7
 # 产物：build/jukan_1.6.7_amd64.deb
 ```
 
