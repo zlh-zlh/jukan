@@ -1,0 +1,29 @@
+{
+  "id": "tencent",
+  "name": "腾讯视频",
+  "source": "腾讯视频 Linux 版 Re:Birth 11.164.9775.0（校医软件室复刻，Electron 41）",
+  "note": "点到腾讯视频时启用本文件夹优化。当前主要为记录/候选，实际注入需溪主进程支持，默认全部关闭以不影响现有行为。",
+  "enabled": true,
+  "features": {
+    "longCacheQuery": {
+      "enabled": false,
+      "desc": "给 vm.gtimg.cn / cache.tv.qq.com 静态资源加 max_age=31536000，减少重复拉取",
+      "borrowedFrom": "index.js addLongCache()"
+    },
+    "escapeRefreshShortcut": {
+      "enabled": false,
+      "desc": "Ctrl+H 紧急刷新当前视图（网页套壳卡住时的逃生通道）",
+      "borrowedFrom": "index.js globalShortcut.register('Ctrl+H')"
+    },
+    "lockPageTitle": {
+      "enabled": false,
+      "desc": "page-title-updated 时强制锁窗口标题为「腾讯视频」，不让站点改",
+      "borrowedFrom": "index.js page-title-updated"
+    },
+    "standalonePlayerWindow": {
+      "enabled": false,
+      "desc": "点播放开独立窗（prefetch+dom-ready 防白闪）。侵入性大，用户已决定不做",
+      "borrowedFrom": "player.js / playHandler.js"
+    }
+  }
+}

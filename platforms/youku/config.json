@@ -1,0 +1,16 @@
+{
+  "id": "youku",
+  "name": "优酷",
+  "source": "youku-electron 2.0.3（Electron 9.0.4，2020）+ 阿里 x5sec 风控实测",
+  "note": "点到优酷时启用本文件夹。官方台前客户端本身无借鉴价值；这里只放一项优酷专属的验证状态保活，其他平台不启用。",
+  "enabled": true,
+  "features": {
+    "sessionKeep": {
+      "enabled": true,
+      "desc": "验证一次管用更久：把优酷 cookie（含 x5sec）快照并跨启动恢复；x5sec 统一复制到 .youku.com 并长期保留（浏览器侧 180 天），www 与 v 子域共用、杀后台不丢；服务端实测只认签发后约 30 分钟，过期仍会重验一次并自动换成新凭证",
+      "module": "session-keep.js",
+      "borrowedFrom": "阿里 x5sec 验证凭证行为实测 + 本机 cookie 持久化"
+    }
+  },
+  "analysis": "见《优酷爱奇艺-已装客户端分析与聚看重构方案.md》：优酷客户端本身无借鉴价值；本目录仅保留 sessionKeep。"
+}

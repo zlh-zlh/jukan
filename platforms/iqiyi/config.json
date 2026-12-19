@@ -1,0 +1,32 @@
+{
+  "id": "iqiyi",
+  "name": "爱奇艺",
+  "source": "爱奇艺 for Linux 14.10.0（otohime 移植，Electron 41.1.0）",
+  "note": "点到爱奇艺时启用本文件夹优化。以下四项已在 1.4.0 实现并默认开启，此处登记为配置台账；改动需同步 src/iqiyi-patch.js。",
+  "enabled": true,
+  "features": {
+    "cdnRequestPatch": {
+      "enabled": true,
+      "desc": "修 https://[IPv6]:80 握手失败、http 图片升级 https 规避混合内容拦截",
+      "borrowedFrom": "官方 mainwin.js/proxy.js installWebRequest",
+      "implementedIn": "src/iqiyi-patch.js"
+    },
+    "videoSnapshot": {
+      "enabled": true,
+      "desc": "右键保存当前播放画面：优先 <video> 原始帧，回退视图截图",
+      "borrowedFrom": "官方 player.js save-snapshot-image",
+      "implementedIn": "src/iqiyi-patch.js + main.js"
+    },
+    "cookieKeepAlive": {
+      "enabled": true,
+      "desc": "爱奇艺域会话 cookie 转 180 天持久项，减少重复扫码",
+      "borrowedFrom": "官方 cookie 持久化",
+      "implementedIn": "src/iqiyi-patch.js"
+    },
+    "windowState": {
+      "enabled": true,
+      "desc": "公共增强：窗口尺寸/位置持久化 + 显示三重兜底",
+      "implementedIn": "src/winstate.js"
+    }
+  }
+}

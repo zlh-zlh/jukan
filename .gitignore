@@ -1,0 +1,16 @@
+# 依赖与构建产物（不进仓库）
+node_modules/
+build/stage/
+build/*.deb
+build/*.AppImage
+build/*.exe
+build/win-unpacked/
+build/dist/
+build/*.blockmap
+build/*.yml.bak
+
+# 运行/调试产物
+*.log
+probe-out/
+.DS_Store
+Thumbs.db

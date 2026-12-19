@@ -1,0 +1,34 @@
+{
+  "id": "douyin",
+  "name": "抖音",
+  "source": "抖音 for Linux 8.7.1（otohime 移植）/ dy-bridge-main.js",
+  "note": "点到抖音时启用本文件夹优化。改 enabled 开关即时生效，无需改主进程代码。",
+  "enabled": true,
+  "features": {
+    "preflightProbe": {
+      "enabled": true,
+      "desc": "存图前先探测 URL，区分 403 / 签名过期 / Referer 拒绝 / 网络不通，失败给可读原因",
+      "borrowedFrom": "dy-bridge-main.js probeOnce / okForDownload"
+    },
+    "refererGradient": {
+      "enabled": true,
+      "desc": "Referer 策略梯度：先试空 Referer，再试主站/当前页/视频页，取第一个能拿图的",
+      "borrowedFrom": "dy-bridge-main.js buildRefererVariants"
+    },
+    "backupUrlFallback": {
+      "enabled": true,
+      "desc": "主图床取不到时，尝试去签名 query、换 p3/p6/p9 图床镜像（借鉴 B站备份 URL 回退）",
+      "borrowedFrom": "msojocs getBackupDownloadUrl + 抖音多图床"
+    },
+    "diagnosticLog": {
+      "enabled": false,
+      "desc": "把探测失败原因写入统一日志 ~/.jukan/logs/（平台增强分类），打包后排障用",
+      "borrowedFrom": "dy-bridge-main.js logLine"
+    },
+    "longCacheQuery": {
+      "enabled": false,
+      "desc": "给图片 URL 追加 max_age=31536000，减少重复拉取（默认关，抖音图床已带缓存）",
+      "borrowedFrom": "腾讯 Re:Birth addLongCache"
+    }
+  }
+}

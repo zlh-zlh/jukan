@@ -1,0 +1,24 @@
+{
+  "id": "bilibili",
+  "name": "哔哩哔哩",
+  "source": "BiliBili for Linux 1.21.1（msojocs 开源，Electron）",
+  "note": "点到 B站时启用本文件夹优化。该客户端是官方客户端重实现，多数技巧路线不符；只挑轻量可借鉴项，默认关闭。",
+  "enabled": true,
+  "features": {
+    "backupUrlFallback": {
+      "enabled": false,
+      "desc": "下载主 URL 失效时切备用地址（getBackupDownloadUrl / isDlUrlFallback）",
+      "borrowedFrom": "msojocs download manager"
+    },
+    "pauseAllOnHide": {
+      "enabled": false,
+      "desc": "窗口隐藏/休眠时暂停全部下载与播放（pauseAllDownloadTasks）",
+      "borrowedFrom": "msojocs download manager"
+    }
+  },
+  "excluded": {
+    "clientIdentitySpoof": "伪造 buvid3/4、appUserAgent、API_REFERER 伪装官方客户端身份——涉及风控灰色地带，明确不借鉴",
+    "localProxyService": "本地 3031 中间服务 + 全链路观测——架构重，与聚看轻盈直连相反",
+    "multiWindowBrowserView": "多窗口 BrowserView 体系——聚看已用 WebContentsView 实现同类能力"
+  }
+}

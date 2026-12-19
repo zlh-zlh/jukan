@@ -1,0 +1,29 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: jukan
+Upstream-Contact: zlh <zlh@localhost>
+Source: local build (unofficial personal project)
+Disclaimer: Jukan is an unofficial desktop shell that aggregates the web
+ front-ends of five video platforms. It is not affiliated with or endorsed
+ by Tencent Video, iQIYI, Youku, Bilibili or Douyin. All platform names,
+ logos and trademarks belong to their respective owners.
+
+Files: *
+Copyright: 2026 zlh <zlh@localhost>
+License: personal-use
+ This project is distributed for personal use without warranty of any kind.
+ The application code aggregates public web pages and does not include any
+ proprietary platform code, nor any DRM/ad/VIP bypass functionality.
+
+Files: opt/jukan/electron/*
+Copyright: Electron contributors; Chromium contributors; Node.js contributors
+License: MIT and BSD-style and others
+ The bundled Electron runtime is distributed under its upstream open-source
+ licenses (MIT for Electron, BSD-style for Chromium, MIT for Node.js, etc.).
+ See the Electron distribution for full license texts.
+
+Files: opt/jukan/app/*
+Copyright: 2026 zlh <zlh@localhost>
+License: personal-use
+ Includes ideas and design references from third-party clients credited in
+ docs/CREDITS.md; those third-party projects remain the property of their
+ respective authors.

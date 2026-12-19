@@ -1,0 +1,10 @@
+{
+  "name": "jukan",
+  "version": "1.6.7",
+  "private": true,
+  "description": "聚看 Jukan —— 腾讯视频 / 爱奇艺 / 优酷 / 哔哩哔哩 / 抖音 五站合一的桌面外壳",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  }
+}

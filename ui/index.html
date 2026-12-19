@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>聚看</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header id="bar">
+      <!-- 平台切换：放在最前 -->
+      <div class="brands" id="brands"></div>
+
+      <!-- 拖动区 -->
+      <div class="dragfill"></div>
+
+      <div class="tools">
+        <button class="ico" id="back" title="后退">
+          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <button class="ico" id="forward" title="前进">
+          <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
+        </button>
+        <button class="ico" id="reload" title="刷新">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 5a7 7 0 1 1-6.6 9.3" />
+            <path d="M12 9v4l3 2" />
+          </svg>
+        </button>
+        <button class="ico" id="home" title="首页">
+          <svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8H4z" /></svg>
+        </button>
+        <button class="ico" id="settings-btn" title="设置">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.6.68 1.03 1.3 1.03H21a2 2 0 1 1 0 4h-.09c-.62 0-1.16.43-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="winbtns">
+        <div class="win-btn" id="wmin" title="最小化">
+          <svg viewBox="0 0 24 24"><path d="M6 12.313H17.5174" /></svg>
+        </div>
+        <div class="win-btn" id="wmax" title="最大化">
+          <svg class="ico-max" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12.1573" height="11.8957" rx="1.28" />
+          </svg>
+          <svg class="ico-restore" viewBox="0 0 24 24">
+            <rect x="5.5" y="9.5" width="9" height="9" rx="1" />
+            <path d="M7.5 5.5H15.5C17.1569 5.5 18.5 6.84315 18.5 8.5V16.5" />
+          </svg>
+        </div>
+        <div class="win-btn close" id="wclose" title="关闭">
+          <svg viewBox="0 0 24 24">
+            <path d="M7.12503 7.1571L17.6151 17.4215" />
+            <path d="M17.6152 7.1571L7.12503 17.4215" />
+          </svg>
+        </div>
+      </div>
+    </header>
+
+    <!-- 顶栏下方被平台视图覆盖，这里只作为底色 -->
+    <div class="stage"></div>
+
+    <!-- 加载失败页：检测到主框架加载失败时，主进程会隐藏该平台视图，露出这一层 -->
+    <div class="errpage" id="errpage" hidden>
+      <div class="err-inner">
+        <img class="err-img" src="../assets/state/load-fail.png" alt="" />
+        <p class="err-text" id="err-text">页面没能加载出来</p>
+        <p class="err-sub" id="err-sub"></p>
+        <button class="err-btn" id="err-retry">重新加载</button>
+      </div>
+    </div>
+
+    <!-- 设置界面：盖在舞台上方（平台视图为原生层，打开时由主进程暂时隐藏） -->
+    <div class="settings" id="settings-panel" hidden>
+      <div class="settings-card">
+        <div class="settings-head">
+          <div>
+            <h1>设置</h1>
+            <p>通用 · 播放 · 缓存 · 账号 · 快捷键 · 日志 · 所有内容只保存在本机，不会上传</p>
+          </div>
+          <button class="ico" id="settings-close" title="关闭设置">
+            <svg viewBox="0 0 24 24"><path d="M7 7l10 10" /><path d="M17 7L7 17" /></svg>
+          </button>
+        </div>
+
+        <div class="settings-body">
+          <nav class="settings-nav" id="settings-nav">
+            <button class="nav-item active" data-tab="general">通用</button>
+            <button class="nav-item" data-tab="playback">播放</button>
+            <button class="nav-item" data-tab="cache">缓存</button>
+            <button class="nav-item" data-tab="accounts">账号</button>
+            <button class="nav-item" data-tab="shortcuts">快捷键</button>
+            <button class="nav-item" data-tab="logs">日志</button>
+            <button class="nav-item" data-tab="about">关于</button>
+          </nav>
+
+          <div class="settings-content" id="settings-content">
+            <!-- 通用 -->
+            <section class="pane" data-pane="general">
+              <div class="sec-title">启动</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">启动时打开</div>
+                  <div class="row-desc">每次打开聚看先进入哪个平台；选「上次停留」会接着上次看的平台</div>
+                </div>
+                <select id="start-platform" class="sel">
+                  <option value="last">上次停留的平台</option>
+                  <option value="tencent">腾讯视频</option>
+                  <option value="iqiyi">爱奇艺</option>
+                  <option value="youku">优酷</option>
+                  <option value="bili">哔哩哔哩</option>
+                  <option value="douyin">抖音</option>
+                </select>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">开机自动启动</div>
+                  <div class="row-desc" id="autostart-desc">登录系统后自动打开聚看（Linux 会写入 ~/.config/autostart/jukan.desktop）</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="autostart" />
+                  <span class="track"></span>
+                </label>
+              </div>
+
+              <div class="sec-title">窗口</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">关闭时收进托盘</div>
+                  <div class="row-desc">点关闭按钮时收进托盘，视频继续播放；关掉后点 × 直接退出</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="close-to-tray" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">最小化时收进托盘</div>
+                  <div class="row-desc">点最小化不占任务栏，从托盘图标恢复；适合边工作边挂着听剧</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="minimize-to-tray" />
+                  <span class="track"></span>
+                </label>
+              </div>
+            </section>
+
+            <!-- 播放 -->
+            <section class="pane" data-pane="playback" hidden>
+              <div class="sec-title">解码与性能</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">硬件解码</div>
+                  <div class="row-desc" id="hw-status">检测中…</div>
+                </div>
+                <select id="hw-decode" class="sel">
+                  <option value="auto">自动（推荐）</option>
+                  <option value="on">强制开启</option>
+                  <option value="off">关闭（软解）</option>
+                </select>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">播放时阻止息屏</div>
+                  <div class="row-desc">有视频在播时不让屏幕关闭、系统睡眠；全部暂停或关窗后自动恢复</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="prevent-sleep" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="restart-bar" id="restart-bar" hidden>
+                <span>硬件解码设置已保存，重启聚看后生效</span>
+                <button class="btn small" id="app-relaunch">立即重启</button>
+              </div>
+
+              <div class="sec-title">播放方式</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">独立视频窗口</div>
+                  <div class="row-desc">点视频在独立小窗打开，主界面留在列表；抖音是短视频，始终在当前界面内播放</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="video-popup" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="hint-card">
+                画质、倍速、弹幕、字幕、清晰度这些都在各家播放器里调：播放画面右下角的齿轮或「更多播放设置」，选了会记在各家自己的账号/本地里。切到别的平台时，聚看会自动暂停上一家的声音。
+              </div>
+            </section>
+
+            <!-- 缓存 -->
+            <section class="pane" data-pane="cache" hidden>
+              <div class="sec-title">素材预缓存</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">启用素材预缓存</div>
+                  <div class="row-desc">把看过的封面/缩略图存在本机，下次启动先顶上；关闭后不再采集新素材，已有缓存保留</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="precache" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">缓存目录</div>
+                  <div class="row-desc">可改到空间更大的磁盘；更改时会自动把已有素材搬过去</div>
+                </div>
+              </div>
+              <div class="log-path" id="cache-path">—</div>
+              <div class="cache-size" id="cache-size">统计中…</div>
+              <div class="btn-row">
+                <button class="btn" id="cache-choose">更改目录…</button>
+                <button class="btn" id="cache-open">打开目录</button>
+                <button class="btn" id="cache-refresh">刷新占用</button>
+              </div>
+
+              <div class="sec-title">清理</div>
+              <div class="hint-card">网页缓存是各平台页面和播放器留下的临时文件，清理不会退出登录；素材预缓存清掉后，下次打开页面会重新采集。</div>
+              <div class="btn-row">
+                <button class="btn" id="cache-clear-web">清理网页缓存</button>
+                <button class="btn" id="cache-clear-pre">清理素材预缓存</button>
+                <button class="btn danger" id="cache-clear-all">清理全部缓存</button>
+              </div>
+            </section>
+
+            <!-- 账号 -->
+            <section class="pane" data-pane="accounts" hidden>
+              <div class="sec-head">
+                <div class="sec-title">平台账号</div>
+                <button class="linkbtn" id="acct-refresh" title="重新检测登录状态">刷新状态</button>
+              </div>
+              <div class="hint-card">五家账号互相独立，登录态只保存在本机。未登录的点「去登录」会跳到该平台页面，登录完回来状态会自动更新。</div>
+              <div class="acct-list" id="acct-list"></div>
+            </section>
+
+            <!-- 快捷键 -->
+            <section class="pane" data-pane="shortcuts" hidden>
+              <div class="sec-title">聚看热键</div>
+              <div class="keys">
+                <div class="key-row">
+                  <span class="key-name">切换平台</span>
+                  <span class="key-combo"><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>5</kbd></span>
+                </div>
+                <div class="key-row">
+                  <span class="key-name">保存鼠标所指图片</span>
+                  <span class="key-combo"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd></span>
+                </div>
+                <div class="key-row">
+                  <span class="key-name">关闭设置面板</span>
+                  <span class="key-combo"><kbd>Esc</kbd></span>
+                </div>
+              </div>
+              <div class="sec-title">平台播放器热键</div>
+              <div class="hint-card">
+                播放/暂停、快进快退、全屏、音量等由各家网页播放器自己处理，常见的是：空格 播放/暂停，← → 快退/快进，↑ ↓ 音量，F 全屏，Esc 退出全屏。具体以各平台播放器里的提示为准。
+              </div>
+            </section>
+
+            <!-- 日志 -->
+            <section class="pane" data-pane="logs" hidden>
+              <div class="sec-title">记录</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">启用日志记录</div>
+                  <div class="row-desc">关闭后不再写入新日志，已有文件保留</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="log-enabled" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">记录级别</div>
+                  <div class="row-desc">低于所选级别的信息不写入</div>
+                </div>
+                <select id="log-level" class="sel"></select>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">收录控制台输出</div>
+                  <div class="row-desc">把程序原有的 console 输出一并收进日志</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="log-capture" />
+                  <span class="track"></span>
+                </label>
+              </div>
+
+              <div class="sec-title">记录哪些内容</div>
+              <div class="cats" id="log-cats"></div>
+
+              <div class="sec-title">文件与保留</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">单个文件上限</div>
+                  <div class="row-desc">写满后自动换下一个文件</div>
+                </div>
+                <select id="log-maxfile" class="sel"></select>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">最多保留文件数</div>
+                  <div class="row-desc">超出后自动清理最旧的日志</div>
+                </div>
+                <select id="log-maxfiles" class="sel"></select>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">保留天数</div>
+                  <div class="row-desc">超期旧日志在启动或修改设置时清理</div>
+                </div>
+                <select id="log-retention" class="sel"></select>
+              </div>
+
+              <div class="sec-title">维护</div>
+              <div class="log-path" id="log-path">—</div>
+              <div class="btn-row">
+                <button class="btn" id="log-open">打开日志目录</button>
+                <button class="btn" id="log-export">导出日志…</button>
+                <button class="btn" id="log-diag">复制诊断信息</button>
+                <button class="btn danger" id="log-clear">清空日志</button>
+              </div>
+
+              <div class="settings-logs">
+                <div class="log-head">
+                  <span>实时日志</span>
+                  <span class="muted" id="log-meta"></span>
+                </div>
+                <div class="log-view" id="log-view" tabindex="0"></div>
+              </div>
+            </section>
+
+            <!-- 关于 -->
+            <section class="pane" data-pane="about" hidden>
+              <div class="sec-title">聚看</div>
+              <div class="about-line" id="about-line">—</div>
+              <div class="hint-card">
+                聚看把腾讯视频、爱奇艺、优酷、哔哩哔哩、抖音五家的网页端装进同一个窗口，播放、广告、会员、清晰度全部走各家自己的网页播放器，不做破解、去广告或代理。登录账号、设置、日志、缓存都只存在本机。
+              </div>
+              <div class="sec-title">数据位置</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">设置与日志</div>
+                  <div class="row-desc">~/.jukan/（隐藏目录）：settings.json、logging.json、logs/</div>
+                </div>
+                <button class="btn small" data-dir="jukan">打开目录</button>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">应用数据</div>
+                  <div class="row-desc">~/.config/jukan/：各平台登录态、网页缓存、素材预缓存</div>
+                </div>
+                <button class="btn small" data-dir="config">打开目录</button>
+              </div>
+              <div class="sec-title">维护</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">恢复默认设置</div>
+                  <div class="row-desc">把通用、播放、缓存开关恢复默认；不会退出登录，也不会删除缓存、日志和自定义缓存目录</div>
+                </div>
+                <button class="btn small danger" id="reset-settings">恢复默认</button>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div class="settings-foot">
+          <span class="settings-note" id="settings-note">设置保存在 ~/.jukan/settings.json · 修改立即生效</span>
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
