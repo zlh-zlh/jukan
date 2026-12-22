@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>聚看迷你播放条</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1b1c1f;
+        color: #e7e9eb;
+        font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+        user-select: none;
+      }
+      .bar {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 8px 0 10px;
+        border: 1px solid #2c2e33;
+        border-radius: 10px;
+        background: linear-gradient(180deg, #222428, #1b1c1f);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+        -webkit-app-region: drag;
+      }
+      .icon { width: 20px; height: 20px; object-fit: contain; flex-shrink: 0; opacity: 0.92; }
+      .info { flex: 1; min-width: 0; }
+      .title {
+        font-size: 12px;
+        line-height: 16px;
+        color: #e7e9eb;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sub {
+        margin-top: 1px;
+        font-size: 10.5px;
+        line-height: 14px;
+        color: #8b9097;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .btns { display: flex; align-items: center; gap: 2px; flex-shrink: 0; -webkit-app-region: no-drag; }
+      button {
+        width: 30px;
+        height: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: #b9bec5;
+        cursor: pointer;
+        padding: 0;
+      }
+      button:hover { background: #303237; color: #fff; }
+      button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      button.close:hover { color: #f47067; }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <img class="icon" id="icon" src="../assets/icons/jukan-tray.png" alt="" />
+      <div class="info">
+        <div class="title" id="title">聚看 · 迷你播放条</div>
+        <div class="sub" id="sub">当前页面没有正在播放的视频</div>
+      </div>
+      <div class="btns">
+        <button id="play" title="播放 / 暂停">
+          <svg id="ico-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none" /></svg>
+          <svg id="ico-pause" viewBox="0 0 24 24" style="display: none"><path d="M8 5v14M16 5v14" /></svg>
+        </button>
+        <button id="mute" title="静音 / 取消静音">
+          <svg id="ico-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16.5 8.5a5 5 0 0 1 0 7" /><path d="M19 6a8.5 8.5 0 0 1 0 12" /></svg>
+          <svg id="ico-muted" viewBox="0 0 24 24" style="display: none"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M17 9l4 6M21 9l-4 6" /></svg>
+        </button>
+        <button id="main" title="回到主窗口">
+          <svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8H4z" /><path d="M9.5 19v-5h5v5" /></svg>
+        </button>
+        <button id="close" class="close" title="关闭迷你条">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" /></svg>
+        </button>
+      </div>
+    </div>
+    <script>
+      const ICONS = { tencent: 'tencent.png', iqiyi: 'iqiyi.png', youku: 'youku.png', bili: 'bili.svg', douyin: 'douyin.png' }
+      const $ = (s) => document.querySelector(s)
+      let last = null
+      let busy = false
+      function fmt(sec) {
+        sec = Math.max(0, Math.floor(Number(sec) || 0))
+        const h = Math.floor(sec / 3600)
+        const m = Math.floor((sec % 3600) / 60)
+        const s = sec % 60
+        const mm = String(m).padStart(2, '0')
+        const ss = String(s).padStart(2, '0')
+        return h > 0 ? h + ':' + mm + ':' + ss : mm + ':' + ss
+      }
+      function render(s) {
+        last = s
+        if (!s) return
+        const has = !!s.hasMedia
+        $('#icon').src = has ? '../assets/icons/' + (ICONS[s.platform] || 'jukan-tray.png') : '../assets/icons/jukan-tray.png'
+        $('#title').textContent = has ? s.title || s.platformName || '正在播放' : '聚看 · 迷你播放条'
+        const parts = []
+        if (has) {
+          parts.push(s.paused ? '已暂停' : '正在播放')
+          if (s.platformName) parts.push(s.platformName)
+          if (s.d > 1) parts.push(fmt(s.t) + ' / ' + fmt(s.d))
+        } else {
+          parts.push('当前页面没有正在播放的视频')
+        }
+        $('#sub').textContent = parts.join(' · ')
+        $('#ico-play').style.display = has && !s.paused ? 'none' : ''
+        $('#ico-pause').style.display = has && !s.paused ? '' : 'none'
+        $('#ico-vol').style.display = s.muted ? 'none' : ''
+        $('#ico-muted').style.display = s.muted ? '' : 'none'
+        $('#play').title = has && !s.paused ? '暂停' : '播放'
+      }
+      async function refresh() {
+        if (busy) return
+        try {
+          const s = await window.hubMini.state()
+          if (s) render(s)
+        } catch (_) {}
+      }
+      async function act(fn) {
+        busy = true
+        try {
+          const r = await fn()
+          if (r && r.state) render(r.state)
+          else await refresh()
+        } catch (_) {}
+        busy = false
+      }
+      $('#play').addEventListener('click', () => act(() => window.hubMini.togglePlay()))
+      $('#mute').addEventListener('click', () => act(() => window.hubMini.toggleMute()))
+      $('#main').addEventListener('click', () => { window.hubMini.showMain() })
+      $('#close').addEventListener('click', () => { window.hubMini.close() })
+      refresh()
+      setInterval(refresh, 800)
+    </script>
+  </body>
+</html>

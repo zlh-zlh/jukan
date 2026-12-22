@@ -14,6 +14,7 @@
 |---|---|---|
 | **Electron**（含 Chromium、Node.js、V8） | MIT / BSD-style / MIT | 聚看的外壳运行时。安装包内 `/opt/jukan/electron/` 为随包分发的 Electron 运行时（约 274MB），当前打包使用本机已安装的副本；**不依赖**用户机器上安装任何视频客户端。 |
 | **BiliBili For Linux**（`io.github.msojocs.bilibili` 1.21.1-1，作者 msojocs） | 以其仓库声明为准 | 该客户端安装目录中的 Electron 运行时曾被用作聚看早期打包的运行时来源（`/opt/apps/io.github.msojocs.bilibili/files/bin/electron`），后期改为随包自带的副本。特此致谢。 |
+| **electron-builder** 26.x（含 NSIS） | MIT（NSIS 为 zlib） | 1.7 起 Windows 安装包 / 便携版 / zip 的构建工具（根目录 `electron-builder.yml`、`npm run dist:win`）。仅用于打包，不随应用代码分发其源码。 |
 
 ## 二、直接借鉴过实现思路的客户端项目
 
@@ -80,4 +81,4 @@
 - 各平台的名称、图标、商标、频道数据与网页内容，版权归各自权利人所有。
 - 本项目只做窗口聚合与网页加载，**不内置**任何破解、去广告、绕过会员/DRM 的功能，也不重分发各平台的内容或客户端代码。
 - 对第三方项目，本文档仅致谢其**公开可见的实现思路与设计**；除随包的 Electron 运行时（MIT 等开源许可）外，聚看没有复制其源代码。若任何权利人或作者认为有不妥之处，请联系维护者删除相关借鉴内容。
-- 本文档随版本更新维护。对应版本：聚看 1.6.7（2026-12-19）。
+- 本文档随版本更新维护。对应版本：聚看 1.7.4（2026-12-22）。

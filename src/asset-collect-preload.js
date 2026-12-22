@@ -20,6 +20,8 @@ const { ipcRenderer } = require('electron')
 
   function scan() {
     try {
+      // 隐藏的视图/后台页面不扫描，切回来再扫（省 CPU，老机器上体感明显）
+      if (document.hidden) return
       const imgs = document.images
       if (!imgs || !imgs.length) return
       const out = []
@@ -36,9 +38,9 @@ const { ipcRenderer } = require('electron')
           if (seen.has(u)) continue
           seen.add(u)
           out.push(u)
-          if (out.length >= 80) break
+          if (out.length >= 40) break
         }
-        if (out.length >= 80) break
+        if (out.length >= 40) break
       }
       if (seen.size > 4000) {
         // 长会话防无限增长：保留最近的一小部分即可（已收藏的在主进程 manifest 里）
@@ -55,12 +57,16 @@ const { ipcRenderer } = require('electron')
     timer = setTimeout(() => {
       timer = null
       scan()
-    }, 350)
+    }, 600)
   }
 
   try {
     document.addEventListener('DOMContentLoaded', schedule, true)
     window.addEventListener('load', schedule, true)
+    // 切回前台时补扫一次（隐藏期间跳过的图不会丢）
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) schedule()
+    })
     observer = new MutationObserver(schedule)
     observer.observe(document, {
       childList: true,
@@ -69,9 +75,9 @@ const { ipcRenderer } = require('electron')
       attributeFilter: ['src', 'srcset', 'data-jukan-orig'],
     })
     // SPA 懒加载/轮播换图不一定会触发可观察的属性变化，低频兜底扫一次
-    setInterval(schedule, 3000)
+    setInterval(schedule, 8000)
   } catch (_) {
     /* 初始化失败则退化为仅定时扫描 */
-    setInterval(schedule, 3000)
+    setInterval(schedule, 8000)
   }
 })()

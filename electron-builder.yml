@@ -1,0 +1,47 @@
+appId: com.jukan.app
+productName: Jukan
+electronVersion: 45.5.0
+copyright: Copyright © 2026 zlh-zlh
+asar: false
+directories:
+  output: out
+files:
+  - main.js
+  - preload.js
+  - package.json
+  - LICENSE
+  - docs/**/*
+  - src/**/*
+  - ui/**/*
+  - assets/**/*
+  - platforms/**/*
+win:
+  icon: assets/icons/jukan.ico
+  executableName: Jukan
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: jukan-${version}-win-x64.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 聚看
+  uninstallDisplayName: 聚看 Jukan ${version}
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  installerIcon: assets/icons/jukan.ico
+  uninstallerIcon: assets/icons/jukan.ico
+  installerHeaderIcon: assets/icons/jukan.ico
+  artifactName: jukan-${version}-win-x64-setup.${ext}
+portable:
+  artifactName: jukan-${version}-win-x64-portable.${ext}
+  requestExecutionLevel: user
+  unpackDirName: Jukan

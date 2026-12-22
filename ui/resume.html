@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>继续观看</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1b1c1f;
+        color: #e7e9eb;
+        font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+        user-select: none;
+        -webkit-app-region: drag;
+      }
+      .card {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 14px;
+        border: 1px solid #2b2d31;
+        border-radius: 10px;
+        background: linear-gradient(180deg, #202125, #1b1c1f);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      }
+      .mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: rgba(0, 174, 236, 0.16);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .mark img { width: 18px; height: 18px; }
+      .text { flex: 1; min-width: 0; }
+      .title {
+        font-size: 12.5px;
+        line-height: 18px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #e7e9eb;
+      }
+      .sub {
+        margin-top: 3px;
+        font-size: 11px;
+        line-height: 15px;
+        color: #9aa0a8;
+      }
+      .sub b { color: #00aeec; font-weight: 600; }
+      .acts {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+        -webkit-app-region: no-drag;
+      }
+      button {
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 5px;
+        border: 1px solid #34363b;
+        background: #2a2c30;
+        color: #e7e9eb;
+        font-family: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      button:hover { filter: brightness(1.16); }
+      button.primary {
+        border-color: transparent;
+        background: #00aeec;
+        color: #06222c;
+        font-weight: 600;
+      }
+      button.close {
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: #8b9097;
+        font-size: 15px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="mark"><img id="icon" alt="" /></div>
+      <div class="text">
+        <div class="title" id="title">上次没有看完</div>
+        <div class="sub">上次看到 <b id="time">00:00</b>，接着看？</div>
+      </div>
+      <div class="acts">
+        <button class="primary" id="go">继续播放</button>
+        <button id="restart">从头看</button>
+        <button class="close" id="dismiss" title="关闭">×</button>
+      </div>
+    </div>
+    <script>
+      const q = new URLSearchParams(location.search)
+      const t = Number(q.get('t')) || 0
+      const title = q.get('title') || '上次没有看完'
+      function fmt(sec) {
+        sec = Math.max(0, Math.floor(Number(sec) || 0))
+        const h = Math.floor(sec / 3600)
+        const m = Math.floor((sec % 3600) / 60)
+        const s = sec % 60
+        const mm = String(m).padStart(2, '0')
+        const ss = String(s).padStart(2, '0')
+        return h > 0 ? h + ':' + mm + ':' + ss : mm + ':' + ss
+      }
+      document.getElementById('time').textContent = fmt(t)
+      document.getElementById('title').textContent = title
+      document.getElementById('icon').src = '../assets/icons/jukan-tray.png'
+      function choose(action) {
+        try { window.hubResume.choose(action) } catch (_) {}
+      }
+      document.getElementById('go').addEventListener('click', () => choose('continue'))
+      document.getElementById('restart').addEventListener('click', () => choose('restart'))
+      document.getElementById('dismiss').addEventListener('click', () => choose('dismiss'))
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') choose('dismiss')
+        else if (e.key === 'Enter') choose('continue')
+      })
+    </script>
+  </body>
+</html>

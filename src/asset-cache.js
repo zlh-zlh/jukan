@@ -77,6 +77,17 @@ const sessions = new Map() // platform -> Electron.Session（attach 时记下）
 const queue = [] // { platform, url, referer }
 const queued = new Set() // platform + '\n' + url
 const activeCount = new Map() // platform -> 正在下载的并发数
+// 冷启动节流：旧 preload 不立刻递归删、manifest 合并写、采集队列延迟启动且限速
+let lowSpec = false
+let concurrency = 2
+let gapMs = 80
+let holdUntil = 0
+let active = true
+let pumpTimer = null
+let nextStartAt = 0
+let trashTimer = null
+const trashDirs = []
+const flushTimers = new Map() // platform -> 合并写 manifest 的定时器
 
 // 自定义协议必须 app ready 之前声明；bypassCSP 让站点 CSP 不拦本地预缓存图。
 try {
@@ -145,7 +156,7 @@ function readManifestFile(dir, platform) {
   return null
 }
 
-/** 上次 session/ 里是否真的留下了可用素材（文件仍在）。空/损坏就丢弃，不拿空目录当预缓存。 */
+/** 上次 session/ 里是否真的留下了可用素材（manifest 有合法条目即可，不逐文件 stat）。 */
 function sessionHasAssets(dir) {
   let plats = []
   try {
@@ -157,13 +168,37 @@ function sessionHasAssets(dir) {
     const items = readManifestFile(dir, p)
     if (!items) continue
     for (const it of Object.values(items)) {
-      if (!it || !it.f) continue
-      try {
-        if (fs.statSync(path.join(dir, p, it.f)).size > 0) return true
-      } catch (_) {}
+      if (it && it.f && /^[a-f0-9]{12,40}\.[a-z0-9]+$/i.test(it.f)) return true
     }
   }
   return false
+}
+
+/** 旧缓存目录延迟到首屏之后在后台慢慢删，不在启动路径上同步递归删几百个文件。 */
+function scheduleTrashCleanup(dir) {
+  if (!dir) return
+  trashDirs.push(dir)
+  if (trashTimer) return
+  const delay = lowSpec ? 25000 : 12000
+  trashTimer = setTimeout(async () => {
+    trashTimer = null
+    const list = trashDirs.splice(0)
+    for (const d of list) {
+      try {
+        await fs.promises.rm(d, { recursive: true, force: true, maxRetries: 2 })
+      } catch (_) {}
+    }
+  }, delay)
+  if (trashTimer.unref) trashTimer.unref()
+}
+
+/** 上次异常退出可能留下 .trash-* 或半截文件：只排队后台处理，不挡启动。 */
+function collectOldTrash(base) {
+  try {
+    for (const e of fs.readdirSync(base, { withFileTypes: true })) {
+      if (e.isDirectory() && /^\.trash-/.test(e.name)) scheduleTrashCleanup(path.join(base, e.name))
+    }
+  } catch (_) {}
 }
 
 function summarize(dir) {
@@ -193,19 +228,42 @@ function rotate(opts = {}) {
     sessionDir = path.join(baseDir, 'session')
     fs.mkdirSync(baseDir, { recursive: true })
 
+    // 冷启动只做同盘改名（毫秒级）：旧 preload / 空的旧 session 挪进 .trash-*，
+    // 真正删文件（几百个、可能上百 MB，还会触发杀软扫描）延后 12~25 秒在后台异步做。
+    let trashed = ''
+    const moveAside = (dir, tag) => {
+      const dst = path.join(baseDir, '.trash-' + Date.now() + '-' + tag)
+      try {
+        fs.renameSync(dir, dst)
+        return dst
+      } catch (_) {
+        return ''
+      }
+    }
     try {
-      fs.rmSync(preloadDir, { recursive: true, force: true })
+      if (fs.existsSync(preloadDir)) {
+        trashed = moveAside(preloadDir, 'p')
+        if (!trashed) {
+          // 改名失败（极少见，文件被占用）才退回直接删，避免旧目录挡路
+          try { fs.rmSync(preloadDir, { recursive: true, force: true }) } catch (_) {}
+        }
+      }
     } catch (_) {}
 
     let promoted = false
     try {
       if (fs.existsSync(sessionDir)) {
-        cleanPartials(sessionDir)
         if (sessionHasAssets(sessionDir)) {
           fs.renameSync(sessionDir, preloadDir)
           promoted = true
         } else {
-          fs.rmSync(sessionDir, { recursive: true, force: true })
+          const t2 = moveAside(sessionDir, 's')
+          if (t2) {
+            if (!trashed) trashed = t2
+            else trashDirs.push(t2)
+          } else {
+            try { fs.rmSync(sessionDir, { recursive: true, force: true }) } catch (_) {}
+          }
         }
       }
     } catch (e) {
@@ -213,6 +271,8 @@ function rotate(opts = {}) {
     }
     fs.mkdirSync(sessionDir, { recursive: true })
     rotated = true
+    if (trashed) scheduleTrashCleanup(trashed)
+    collectOldTrash(baseDir)
     console.log('[precache] rotated', JSON.stringify({ promoted, preload: summarize(preloadDir) }))
     return { ok: true, promoted, preload: summarize(preloadDir) }
   } catch (e) {
@@ -228,15 +288,11 @@ function ensureManifestLoaded(platform) {
   const m = { platform, items: {}, totalBytes: 0, seq: 0 }
   const items = readManifestFile(sessionDir, platform)
   if (items) {
+    // 信任 manifest：不再启动时逐个文件 stat（缺文件时由协议层/页面 onerror 兜底）
     for (const [url, it] of Object.entries(items)) {
       if (!it || !it.f || !/^[a-f0-9]{12,40}\.[a-z0-9]+$/i.test(it.f)) continue
-      try {
-        const st = fs.statSync(path.join(sessionDir, platform, it.f))
-        if (st.size > 0) {
-          m.items[url] = it
-          m.totalBytes += Number(it.s) || st.size
-        }
-      } catch (_) {}
+      m.items[url] = it
+      m.totalBytes += Number(it.s) || 0
     }
   }
   manifests.set(platform, m)
@@ -256,8 +312,22 @@ function flushPlatform(platform) {
   } catch (_) {}
 }
 
+/** manifest 合并写：采集过程中每张图都写盘会刷爆磁盘/杀软扫描，改成 1.8~4 秒合并一次 */
+function scheduleFlush(platform) {
+  if (!rotated || flushTimers.has(platform)) return
+  const delay = lowSpec ? 4000 : 1800
+  const t = setTimeout(() => {
+    flushTimers.delete(platform)
+    flushPlatform(platform)
+  }, delay)
+  if (t.unref) t.unref()
+  flushTimers.set(platform, t)
+}
+
 function flushAll() {
   if (!rotated) return
+  for (const t of flushTimers.values()) clearTimeout(t)
+  flushTimers.clear()
   for (const platform of manifests.keys()) flushPlatform(platform)
 }
 
@@ -271,7 +341,7 @@ function evict(m) {
     n--
     bytes -= Number(it.s) || 0
     try {
-      fs.unlinkSync(path.join(sessionDir, m.platform, it.f))
+      fs.promises.unlink(path.join(sessionDir, m.platform, it.f)).catch(() => {})
     } catch (_) {}
   }
   m.totalBytes = Math.max(0, bytes)
@@ -284,7 +354,7 @@ function addItem(platform, url, file, mime, size) {
   m.items[url] = { f: file, m: mime, n: normKey(url), s: size, t }
   m.totalBytes += size
   evict(m)
-  flushPlatform(platform)
+  scheduleFlush(platform)
   debugLog('saved', platform, size, url.slice(0, 120))
 }
 
@@ -430,30 +500,53 @@ async function downloadOne(item) {
   }
 }
 
+function schedulePump(ms) {
+  if (pumpTimer) return
+  pumpTimer = setTimeout(() => {
+    pumpTimer = null
+    pump()
+  }, Math.max(10, ms))
+  if (pumpTimer.unref) pumpTimer.unref()
+}
+
 function pump() {
-  if (!rotated) return
-  let started = false
-  for (let i = 0; i < queue.length && queue.length; ) {
+  if (!rotated || paused || !active || !queue.length) return
+  const now = Date.now()
+  if (now < holdUntil) {
+    schedulePump(holdUntil - now)
+    return
+  }
+  if (now < nextStartAt) {
+    schedulePump(nextStartAt - now)
+    return
+  }
+  let started = 0
+  for (let i = 0; i < queue.length; ) {
     const item = queue[i]
     const cur = activeCount.get(item.platform) || 0
-    if (cur >= LIMITS.perPlatformConcurrency) {
+    if (cur >= concurrency) {
       i++
       continue
     }
     queue.splice(i, 1)
     queued.delete(item.platform + '\n' + item.url)
     activeCount.set(item.platform, cur + 1)
-    started = true
-    downloadOne(item)
-      .catch(() => {})
-      .then(() => {
-        const n = (activeCount.get(item.platform) || 1) - 1
-        if (n <= 0) activeCount.delete(item.platform)
-        else activeCount.set(item.platform, n)
-        pump()
-      })
+    started++
+    const done = () => {
+      const n = (activeCount.get(item.platform) || 1) - 1
+      if (n <= 0) activeCount.delete(item.platform)
+      else activeCount.set(item.platform, n)
+      schedulePump(gapMs)
+    }
+    downloadOne(item).catch(() => {}).then(done, done)
+    nextStartAt = Date.now() + gapMs
+    // 有间隔时每拍只起一个，避免冷启动瞬间并发拉一堆图
+    if (gapMs > 0) break
   }
-  if (started) debugLog('pump', JSON.stringify({ queue: queue.length, active: Object.fromEntries(activeCount) }))
+  if (started) {
+    debugLog('pump', JSON.stringify({ queue: queue.length, active: Object.fromEntries(activeCount) }))
+    if (queue.length) schedulePump(Math.max(30, gapMs))
+  }
 }
 
 /**
@@ -533,11 +626,6 @@ function loadPreloadIndex(platform) {
         .filter(([, it]) => it && it.f && /^[a-f0-9]{12,40}\.[a-z0-9]+$/i.test(it.f))
         .sort((a, b) => (Number(b[1].t) || 0) - (Number(a[1].t) || 0))
       for (const [url, it] of list) {
-        let ok = false
-        try {
-          ok = fs.statSync(path.join(dir, it.f)).size > 0
-        } catch (_) {}
-        if (!ok) continue
         const local = `${SCHEME}://${platform}/${encodeURIComponent(it.f)}`
         idx.exact[url] = local
         const n = normKey(url)
@@ -659,6 +747,26 @@ function buildScript(platform) {
 /** 页面重新加载后恢复采集（清空预缓存时暂停，避免刚清完又被当前页面立刻填满） */
 function resume() {
   paused = false
+  pump()
+}
+
+/** 低资源模式：并发降到 1、每张图之间错开 450ms，进一步压住后台磁盘/网络占用 */
+function setLowSpec(v) {
+  lowSpec = !!v
+  concurrency = lowSpec ? 1 : 2
+  gapMs = lowSpec ? 450 : 80
+}
+
+/** 冷启动缓冲：从现在起 ms 毫秒内不启动新的预取下载（队列照收，稍后补） */
+function hold(ms) {
+  const t = Date.now() + Math.max(0, Number(ms) || 0)
+  if (t > holdUntil) holdUntil = t
+}
+
+/** 主窗口隐藏到托盘时暂停后台预取，恢复显示再继续，避免后台占磁盘 */
+function setActive(v) {
+  active = !!v
+  if (active) pump()
 }
 
 /** 暂停采集（设置里关闭素材预缓存时调用；不删除已有缓存） */
@@ -694,6 +802,12 @@ function clear() {
   queued.clear()
   manifests.clear()
   preloadIndex.clear()
+  for (const t of flushTimers.values()) clearTimeout(t)
+  flushTimers.clear()
+  if (pumpTimer) {
+    clearTimeout(pumpTimer)
+    pumpTimer = null
+  }
   try {
     fs.rmSync(preloadDir, { recursive: true, force: true })
     fs.rmSync(sessionDir, { recursive: true, force: true })
@@ -770,6 +884,9 @@ module.exports = {
   resume,
   pause,
   relocate,
+  setLowSpec,
+  hold,
+  setActive,
   // 纯函数导出给自测用
   normKey,
   _internal: {

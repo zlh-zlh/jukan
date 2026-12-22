@@ -494,6 +494,9 @@ kbd {
   padding: 9px 0;
   border-bottom: 1px dashed rgba(255, 255, 255, 0.055);
 }
+.row[hidden] {
+  display: none;
+}
 .row:last-of-type {
   border-bottom: 0;
 }
@@ -899,4 +902,161 @@ kbd {
   line-height: 16px;
   color: var(--Ga5);
   user-select: text;
+}
+
+/* ------------------------------------------------------------- 本地中心 */
+
+.lib-card {
+  width: min(940px, 100%);
+}
+.lib-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 22px 0;
+  border-bottom: 1px solid var(--line_light);
+  flex-shrink: 0;
+}
+.lib-tab {
+  position: relative;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--Ga7);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+.lib-tab:hover {
+  color: var(--Ga10);
+  background: rgba(255, 255, 255, 0.04);
+}
+.lib-tab.active {
+  color: var(--Lb5);
+  font-weight: 600;
+}
+.lib-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--Lb5);
+}
+.lib-count {
+  min-width: 18px;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--Ga2);
+  color: var(--Ga7);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+}
+.lib-tab.active .lib-count {
+  background: rgba(0, 174, 236, 0.16);
+  color: var(--Lb5);
+}
+.lib-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 26px 20px;
+}
+.lib-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.linkbtn.danger-link {
+  color: #f47067;
+}
+.lib-inline-note {
+  font-size: 11px;
+  color: var(--Ga5);
+  line-height: 30px;
+  text-align: center;
+}
+.lib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0 4px;
+}
+.lib-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line_light);
+  border-radius: 7px;
+  background: var(--Ga1);
+}
+.lib-item:hover {
+  border-color: #303338;
+  background: #141517;
+}
+.lib-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.lib-main {
+  flex: 1;
+  min-width: 0;
+}
+.lib-title {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--Ga10);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lib-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--Ga5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lib-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.lib-progress {
+  margin-top: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.lib-bar {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--brand, var(--Lb5));
+  transition: width 0.25s linear;
+}
+.lib-empty {
+  padding: 26px 8px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--Ga5);
 }

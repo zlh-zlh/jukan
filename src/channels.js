@@ -7,7 +7,7 @@
  *  - 腾讯：v.qq.com 首页 SSR 内嵌 channel_name 列表 + 实测 /channel/{slug} 全部 200
  *  - 爱奇艺：实测 /{拼音}/ 路径，9 个 200；无「资讯」频道（404）
  *  - 哔哩哔哩：bilibili.com 首页 SSR .channel-link（40 项）
- *  - 抖音：www.douyin.com 真实 DOM 的顶栏 <a>（probe-dy.js 抓取，共 10 项）
+ *  - 抖音：www.douyin.com 真实 DOM 的顶栏 <a>（开发期探针抓取，共 10 项）
  */
 
 const PLATFORMS = {

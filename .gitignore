@@ -1,6 +1,7 @@
 # 依赖与构建产物（不进仓库）
 node_modules/
 build/stage/
+build/eb/
 build/*.deb
 build/*.AppImage
 build/*.exe
@@ -8,6 +9,12 @@ build/win-unpacked/
 build/dist/
 build/*.blockmap
 build/*.yml.bak
+
+# Windows（electron-builder）产物
+out/
+out-*/
+dist/
+win-x64/
 
 # 运行/调试产物
 *.log

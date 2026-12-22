@@ -3,10 +3,12 @@
 # 用法：bash build/build-deb.sh [版本号]
 set -euo pipefail
 
-VERSION="${1:-1.0.0}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 不传版本号时读 package.json，保证包名与程序内显示的版本一致
+VERSION="${1:-$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/package.json" | head -n1)}"
+VERSION="${VERSION:-1.0.0}"
 PKG=jukan
 APPNAME="聚看"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAGE="$ROOT/build/stage"
 OUT="$ROOT/build/${PKG}_${VERSION}_amd64.deb"
 
@@ -80,6 +82,7 @@ Icon=$PKG
 Terminal=false
 Categories=AudioVideo;Video;Player;
 Keywords=video;video hub;jukan;腾讯视频;爱奇艺;优酷;哔哩哔哩;抖音;
+MimeType=x-scheme-handler/tencentvideo;x-scheme-handler/qqlive;x-scheme-handler/iqiyi;x-scheme-handler/qiyi;x-scheme-handler/youku;x-scheme-handler/bilibili;x-scheme-handler/douyin;x-scheme-handler/snssdk1128;x-scheme-handler/aweme;
 StartupWMClass=jukan
 DESK
 

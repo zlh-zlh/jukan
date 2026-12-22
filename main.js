@@ -24,6 +24,8 @@ const {
   Tray,
   nativeImage,
   powerSaveBlocker,
+  screen,
+  globalShortcut,
 } = require('electron')
 const path = require('path')
 const fs = require('fs')
@@ -49,9 +51,33 @@ const logger = require('./src/logger.js')
 // 应用设置（播放 / 窗口 / 缓存位置）与硬件解码启动开关：必须在 app ready 之前决定。
 const appSettings = require('./src/app-settings.js')
 const hwdecode = require('./src/hwdecode.js')
+// 本地媒体中心：待看清单 / 观看记录（可续播） / 下载台账，只存本机 ~/.jukan/
+const mediaCenter = require('./src/media-center.js')
+const downloadCenter = require('./src/download-center.js')
+const clientJump = require('./src/client-jump.js')
+// 启动性能档位：冷启动/老 x86 机器的低资源识别与 Chromium 开关
+const perfMode = require('./src/perf-mode.js')
+mediaCenter.init({ dir: path.join(os.homedir(), '.jukan') })
 const APP_VERSION = require('./package.json').version
+// 启动计时起点：用来在日志里量化「冷启动哪一步慢」
+const BOOT_TS = Date.now()
 const BOOT_SETTINGS = appSettings.init()
-const HW_APPLIED = hwdecode.applyFlags(app.commandLine, BOOT_SETTINGS.hardwareDecode, process.platform)
+const BOOT_HIGH_PERF = !!BOOT_SETTINGS.preferHighPerfGpu
+const BOOT_DISABLE_GPU = !!BOOT_SETTINGS.disableGpu
+const BOOT_PERF = perfMode.detect(BOOT_SETTINGS, process.env)
+// 关闭显卡加速：老 Intel/AMD 核显或驱动异常时的兜底（重启生效）。必须在 ready 前调用。
+if (BOOT_DISABLE_GPU) {
+  try {
+    app.disableHardwareAcceleration()
+  } catch (_) {}
+}
+const PERF_FLAGS = perfMode.applyFlags(app.commandLine, process.platform, BOOT_PERF)
+// 关闭显卡加速时硬解一并按 off 处理（两者互斥，设置层已保证，这里再兜一层底）
+const EFFECTIVE_HW = BOOT_DISABLE_GPU ? 'off' : BOOT_SETTINGS.hardwareDecode
+const HW_APPLIED = hwdecode.applyFlags(app.commandLine, EFFECTIVE_HW, process.platform, {
+  preferHighPerfGpu: BOOT_HIGH_PERF && !BOOT_DISABLE_GPU,
+})
+assetCache.setLowSpec(BOOT_PERF.low)
 
 const TOP_BAR = 56
 // UA 跟着当前系统走：站点会按平台下发不同的播放器内核，
@@ -68,6 +94,13 @@ assetCache.setUserAgent(UA)
 
 let win = null
 let uiReady = false
+// 启动阶段状态：首窗是否已经建好、建窗前有没有人要求把窗口叫回来、有没有第二次启动带来的参数
+let bootDone = false
+let pendingShow = false
+let pendingSecondArgs = null
+let ykReadyPromise = null
+let gpuCapturePromise = null
+let firstViewLoaded = false
 let current = 'tencent'
 let tray = null
 let reallyQuit = false // 区分「点 × 隐藏到托盘」和「真的要退出」
@@ -76,8 +109,26 @@ const failed = new Map()
 // 预缓存收集：webContents.id → 平台 id，供 preload 上报的图片 URL 归到对应平台
 const contentPlatform = new Map()
 const COLLECT_PRELOAD = path.join(__dirname, 'src', 'asset-collect-preload.js')
-// 设置界面（日志等）覆盖在窗口上时，平台视图是原生层会压住 DOM，需要暂时隐藏当前视图
+// 设置界面（日志等）/ 本地中心覆盖在窗口上时，平台视图是原生层会压住 DOM，需要暂时隐藏当前视图
 let settingsOpen = false
+let libraryOpen = false
+let pendingOpenLibrary = false
+// 老板键（隐身）：隐藏全部窗口 + 暂停播放 + 静音，恢复时还原
+let bossHidden = false
+let bossPrev = { visible: [], playing: [], muted: [] }
+// 迷你播放条（桌面悬浮控制条）
+let miniBar = null
+const MINIBAR_W = 372
+const MINIBAR_H = 58
+// 所有登记过 watchMedia 的页面（平台视图 / 独立视频窗口 / 其子窗口），id -> webContents
+const trackedWcs = new Map()
+// 轮询得到的最近播放状态：wcId -> { wcId, platform, url, key, title, t, d, paused, muted, at }
+const trackedStates = new Map()
+// 因「最小化到后台停播」被我们静音的 webContents id：恢复窗口时只解除这些，不动用户自己按的静音
+const bgMutedWcs = new Set()
+let mediaPollTimer = null
+let mediaPolling = false
+let globalHotkeyIssues = []
 
 // 日志模块尽早初始化：接管 console.* 并开始收集启动期信息，失败也不影响启动。
 try {
@@ -104,7 +155,14 @@ function safeUrl(u) {
 
 /** 把窗口叫回前台（托盘点击 / 二次启动） */
 function showWindow() {
+  if (bossHidden) restoreFromBoss().catch(() => {})
   if (!win || win.isDestroyed()) {
+    // 启动还没建好首窗时，不要再建一个：记下来等首窗自己出来再显示，
+    // 否则「启动过程中再点一次图标」会变成两个主窗口。
+    if (!bootDone) {
+      pendingShow = true
+      return
+    }
     createWindow()
     return
   }
@@ -120,19 +178,7 @@ function ensureTray() {
   if (process.platform === 'darwin') icon = icon.resize({ width: 18, height: 18 })
   tray = new Tray(icon)
   tray.setToolTip('聚看 · 后台运行中')
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: '显示聚看', click: showWindow },
-      { type: 'separator' },
-      {
-        label: '退出聚看',
-        click: () => {
-          reallyQuit = true
-          app.quit()
-        },
-      },
-    ]),
-  )
+  tray.setContextMenu(buildTrayMenu())
   tray.on('click', showWindow)
   tray.on('double-click', showWindow)
   logger.debug('app', '托盘已创建')
@@ -150,6 +196,11 @@ function autostartFile() {
 function applyAutostart(on) {
   if (process.platform === 'win32' || process.platform === 'darwin') {
     try {
+      // 每次启动都写一遍 Run 键/登录项没必要：状态没变就跳过，少一次注册表写入
+      if (typeof app.getLoginItemSettings === 'function') {
+        const cur = app.getLoginItemSettings()
+        if (cur && !!cur.openAtLogin === !!on) return { ok: true, unchanged: true }
+      }
       app.setLoginItemSettings({ openAtLogin: !!on })
       return { ok: true }
     } catch (e) {
@@ -216,6 +267,7 @@ function syncSleepBlocker() {
 function watchMedia(wc) {
   if (!wc || wc.isDestroyed()) return
   const id = wc.id
+  trackedWcs.set(id, wc)
   try {
     wc.on('media-started-playing', () => {
       playingWcs.add(id)
@@ -227,6 +279,8 @@ function watchMedia(wc) {
     })
     wc.once('destroyed', () => {
       playingWcs.delete(id)
+      trackedWcs.delete(id)
+      trackedStates.delete(id)
       syncSleepBlocker()
     })
   } catch (_) {}
@@ -251,6 +305,13 @@ function handleAppShortcut(e, input) {
 /* ---------------------------------------------------------------- 窗口 */
 
 function createWindow() {
+  // 已有主窗口时绝不再建第二个：二次启动 / 托盘点击只把原窗口叫回前台
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    return
+  }
   // 公共增强：还原上次窗口几何（首启仍是 1440x900），min 约束不变。
   const bounds = winstate.initialBounds({ width: 1440, height: 900, minWidth: 960, minHeight: 600 })
   win = new BrowserWindow({
@@ -275,18 +336,50 @@ function createWindow() {
   })
 
   win.loadFile(path.join(__dirname, 'ui/index.html'))
-  logger.info('app', '主窗口已创建', { width: bounds.width, height: bounds.height })
+  bootDone = true
+  logger.info('app', '主窗口已创建', { width: bounds.width, height: bounds.height, sinceStartMs: Date.now() - BOOT_TS })
+  // 启动即收进托盘（拍自官方客户端的「开机自启静默到托盘」）：不弹主窗口，点托盘图标叫回
+  // 建窗前有人点过图标（pendingShow）就不静默，按正常显示走。
+  const wantsShow = pendingShow
+  pendingShow = false
+  const startHidden =
+    !wantsShow &&
+    !!appSettings.get('startMinimized') &&
+    !process.argv.includes('--show') &&
+    !process.env.HUB_SHOT &&
+    process.env.HUB_OPEN_SETTINGS !== '1'
   // 公共增强：三重兜底显示，避免 Linux GPU/合成器异常时窗口开了却不显示。
   let cleanupReveal = null
-  cleanupReveal = winstate.revealWhenReady(win, 4000)
-  win.once('closed', () => { if (cleanupReveal) cleanupReveal() })
+  if (startHidden) {
+    ensureTray()
+    try { assetCache.setActive(false) } catch (_) {}
+    console.log('[win-start-hidden]')
+  } else {
+    cleanupReveal = winstate.revealWhenReady(win, 4000)
+    win.once('closed', () => { if (cleanupReveal) cleanupReveal() })
+  }
   win.on('resize', () => {
     layout()
   })
+  // 隐藏到托盘/最小化时暂停后台素材预取，减少后台磁盘读写；回到前台解除后台停播时加的静音
+  win.on('show', () => {
+    try { assetCache.setActive(true) } catch (_) {}
+    releaseBackgroundMute(mainViewWcs())
+  })
+  win.on('hide', () => {
+    try { assetCache.setActive(false) } catch (_) {}
+  })
+  win.on('restore', () => {
+    releaseBackgroundMute(mainViewWcs())
+  })
   win.on('maximize', () => sendWinState())
   win.on('unmaximize', () => sendWinState())
-  // 最小化时收进托盘：设置开启后点最小化不占任务栏，从托盘图标恢复。
+  // 最小化到后台：主界面里正在播的视频（抖音等）直接停掉，不留在后台续播出声
   win.on('minimize', () => {
+    const wcs = mainViewWcs()
+    pauseForBackground(wcs)
+    logger.info('ui', '最小化到后台，停止主界面播放', { views: wcs.length })
+    // 设置开启「最小化到托盘」时顺手收进托盘，不占任务栏
     if (!appSettings.get('minimizeToTray')) return
     ensureTray()
     try {
@@ -327,11 +420,15 @@ function createWindow() {
   win.webContents.on('did-finish-load', () => {
     uiReady = true
     // UI 就绪后再拉首个平台，避免视图先于窗口出现
-    // 启动平台优先级：HUB_START 环境变量（调试）> 设置里的固定平台 > 上次停留的平台 > 腾讯
+    // 启动平台优先级：命令行 --platform=（Windows 跳转列表）> HUB_START（调试）> 设置里的固定平台 > 上次停留的平台 > 腾讯
     const pref = appSettings.get('startPlatform')
-    const start = process.env.HUB_START || (pref && pref !== 'last' ? pref : appSettings.get('lastPlatform'))
+    const cliPlat = cliValue(process.argv, '--platform')
+    const start =
+      (cliPlat && PLATFORMS[cliPlat] ? cliPlat : '') ||
+      process.env.HUB_START ||
+      (pref && pref !== 'last' ? pref : appSettings.get('lastPlatform'))
     if (start && PLATFORMS[start]) current = start
-    logger.info('app', '界面加载完成', { start: current, startPref: pref || 'last' })
+    logger.info('app', '界面加载完成', { start: current, startPref: pref || 'last', sinceStartMs: Date.now() - BOOT_TS })
     // 调试/截图用：启动后自动点开设置界面（HUB_OPEN_SETTINGS=1）
     if (process.env.HUB_OPEN_SETTINGS === '1') {
       setTimeout(() => {
@@ -341,7 +438,27 @@ function createWindow() {
     }
     switchPlatform(current)
     pushState()
+    // 启动期间如果又点了一次软件（第二次启动带参数），等界面和首个平台就绪后再执行
+    if (pendingSecondArgs) {
+      const args = pendingSecondArgs
+      pendingSecondArgs = null
+      handleSecondArgs(args)
+    }
     if (process.env.HUB_SHOT) scheduleShot()
+    // 跳转列表 / 托盘「待看与下载…」：启动后直接把本地中心打开
+    if (pendingOpenLibrary || cliHas(process.argv, '--open-library')) {
+      pendingOpenLibrary = false
+      setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+          try { win.webContents.send('ui:open-library') } catch (_) {}
+        }
+      }, 650)
+    }
+    // --minibar：启动时直接亮出迷你播放条（调试/快捷方式用）
+    if (cliHas(process.argv, '--minibar')) setTimeout(() => toggleMinibar(true), 900)
+    // 通过协议关联外部拉起：argv 里带 tencentvideo:// 之类的地址
+    const schemeArg = process.argv.find((a) => clientJump.isClientSchemeUrl(a))
+    if (schemeArg) setTimeout(() => handleClientJump(current, schemeArg), 1000)
   })
 }
 
@@ -400,6 +517,7 @@ function sendWinState() {
 // 本地缺失时脚本会 onerror 还原原地址。没有预缓存时不注入，零开销。
 function injectPrecache(wc, id) {
   if (!wc || wc.isDestroyed()) return
+  injectClientGuard(wc, id)
   if (!appSettings.get('precache')) return
   try {
     // 新页面开始加载：恢复素材采集（设置里「清理素材预缓存」后暂停，下一次加载自动恢复）
@@ -432,9 +550,27 @@ function registerCollect(wc, id) {
 
 const pendingSaves = []
 
+// 存图 / 下载根目录：默认「图片\聚看」，可在设置里改（取自优酷 downloadPath/screenshotPath、B站 defaultDownloadPath）
+function defaultSaveRoot() {
+  try {
+    return path.join(app.getPath('pictures'), '聚看')
+  } catch (_) {
+    // 个别机器/受限账户取不到「图片」已知文件夹时别让设置页整个报错，退回用户目录下的 Pictures
+    return path.join(os.homedir(), 'Pictures', '聚看')
+  }
+}
+
+function saveRootDir() {
+  try {
+    const custom = appSettings.get('saveDir')
+    if (custom) return custom
+  } catch (_) {}
+  return defaultSaveRoot()
+}
+
 function downloadDir(id) {
   const p = PLATFORMS[id]
-  return path.join(app.getPath('pictures'), '聚看', p ? p.name : '其他')
+  return path.join(saveRootDir(), p ? p.name : '其他')
 }
 
 function safeName(name) {
@@ -493,6 +629,12 @@ function attachDownloads(id) {
       }
     }
     if (target) item.setSavePath(target)
+    // 下载台账：进度/暂停/继续/取消/打开文件由本地中心统一管
+    try {
+      downloadCenter.start(id, item, { savePath: target || '', name: item.getFilename() || (target ? path.basename(target) : '') })
+    } catch (e) {
+      console.warn('[download-center] 登记失败（忽略）:', e && e.message)
+    }
     item.once('done', (_ev, state) => {
       console.log('[download]', state, target)
       logger.info('media', '下载结束', { platform: id, state, name: path.basename(target || '') })
@@ -694,6 +836,14 @@ async function saveVideoSnapshot(id, wc) {
       const img = await wc.capturePage()
       fs.writeFileSync(filePath, img.toPNG())
     }
+    try {
+      downloadCenter.recordLocalDone({
+        platform: id,
+        name: path.basename(filePath),
+        savePath: filePath,
+        bytes: fs.statSync(filePath).size,
+      })
+    } catch (_) {}
     notify(`已保存画面 ${path.basename(filePath)}`)
   } catch (e) {
     notify('保存画面失败：' + (e && e.message))
@@ -869,7 +1019,66 @@ function pauseMediaIn(wc) {
 
 function unmute(wc) {
   if (!wc || wc.isDestroyed()) return
+  bgMutedWcs.delete(wc.id)
   try { wc.setAudioMuted(false) } catch (_) {}
+}
+
+/* -------------------------------------------- 最小化到后台：直接停止播放 */
+
+// 用户诉求：抖音这类页面在主窗口里自动播放，最小化到后台后要直接停下来，
+// 不能留在后台继续播/继续出声。恢复窗口不自动续播，由用户自己点播放。
+function mainViewWcs() {
+  const arr = []
+  for (const v of views.values()) {
+    if (v && v.webContents && !v.webContents.isDestroyed()) arr.push(v.webContents)
+  }
+  return arr
+}
+
+/**
+ * 把给定页面的音视频停下来：
+ *  1) 先立刻静音兜底（页面若自己把视频又拉起来，至少不出声）；
+ *  2) 再逐个 frame 暂停 video/audio（播放器可能在跨域 iframe 里，主文档取不到）；
+ *  3) 约 500ms 后再补一次 pause，防站点在 visibilitychange 里自动续播。
+ */
+function pauseForBackground(wcs) {
+  for (const wc of wcs) {
+    if (!wc || wc.isDestroyed()) continue
+    try {
+      if (!wc.isAudioMuted()) {
+        wc.setAudioMuted(true)
+        bgMutedWcs.add(wc.id)
+        logger.debug('ui', '后台停播：已静音', { wcId: wc.id })
+      }
+    } catch (_) {}
+    const pass = () => {
+      if (wc.isDestroyed()) return
+      let frames = []
+      try { frames = wc.mainFrame.framesInSubtree } catch (_) {}
+      if (!frames || !frames.length) {
+        try { frames = [wc.mainFrame] } catch (_) { frames = [] }
+      }
+      for (const f of frames) {
+        try {
+          f.executeJavaScript(PAUSE_ALL_JS).catch(() => {})
+        } catch (_) {}
+      }
+    }
+    pass()
+    const t = setTimeout(pass, 500)
+    if (t.unref) t.unref()
+  }
+}
+
+/** 恢复前台时解除我们自己加的静音（视频保持暂停，不自动续播） */
+function releaseBackgroundMute(wcs) {
+  for (const wc of wcs) {
+    if (!wc || wc.isDestroyed()) continue
+    if (bgMutedWcs.delete(wc.id)) {
+      try { wc.setAudioMuted(false) } catch (_) {}
+      logger.debug('ui', '后台停播：已解除静音', { wcId: wc.id })
+    }
+  }
 }
 
 /* ---------------------------------------------------------------- 视图 */
@@ -927,6 +1136,20 @@ function openVideoWindow(id, url) {
   registerCollect(wc, id)
   watchMedia(wc)
   wc.on('dom-ready', () => injectPrecache(wc, id))
+  hookResumeCheck(wc, id)
+  // 独立视频窗口也要能加待看 / 刷新 / 开发者工具
+  wc.on('context-menu', () => {
+    const tpl = []
+    const info = watchInfo(id, wc)
+    if (info) {
+      const inList = mediaCenter.isInWatch(id, wc.getURL())
+      tpl.push({ label: inList ? '从待看清单移除' : '加入待看清单', click: () => toggleWatchFrom(id, wc) })
+      tpl.push({ type: 'separator' })
+    }
+    tpl.push({ label: '刷新', click: () => { try { wc.reload() } catch (_) {} } })
+    tpl.push({ label: '开发者工具', click: () => { try { wc.openDevTools({ mode: 'detach' }) } catch (_) {} } })
+    Menu.buildFromTemplate(tpl).popup({ window: w })
+  })
   try {
     wc.setUserAgent(UA)
     wc.setWindowOpenHandler(makeWindowOpenHandler(wc, id))
@@ -953,6 +1176,13 @@ function openVideoWindow(id, url) {
       }
     }
   })
+  // 独立视频窗最小化到后台同样停播；恢复后不自动续播，解除我们加的静音
+  w.on('minimize', () => {
+    pauseForBackground([wc])
+    logger.info('ui', '视频窗口最小化，停止播放', { platform: id })
+  })
+  w.on('restore', () => releaseBackgroundMute([wc]))
+  w.on('show', () => releaseBackgroundMute([wc]))
   videoWindows.add(w)
   w.on('closed', () => {
     videoWindows.delete(w)
@@ -987,7 +1217,15 @@ function makeWindowOpenHandler(wc, id) {
   const p = PLATFORMS[id]
   return ({ url }) => {
     try {
+      if (clientJump.isClientSchemeUrl(url)) {
+        handleClientJump(id, url)
+        return { action: 'deny' }
+      }
       const u = new URL(url)
+      if (u.hostname === 'jukan.invalid' && u.pathname === '/client-jump') {
+        handleClientJump(id, u.searchParams.get('u') || '')
+        return { action: 'deny' }
+      }
       if (!/^https?:$/.test(u.protocol)) return { action: 'deny' }
       const home = new URL(p.home)
       const baseHost = home.hostname.replace(/^www\./, '')
@@ -1050,6 +1288,7 @@ function getView(id) {
   wc.setUserAgent(UA)
   registerCollect(wc, id)
   watchMedia(wc)
+  hookResumeCheck(wc, id)
   attachDownloads(id)
   // 素材预缓存：挂该平台 session 的图片旁路采集 + 本地协议；dom-ready 注入上次素材映射。
   try {
@@ -1059,10 +1298,23 @@ function getView(id) {
   }
   wc.on('dom-ready', () => injectPrecache(wc, id))
   wc.on('dom-ready', () => logger.debug('nav', '页面就绪', { platform: id, url: safeUrl(wc.getURL()) }))
-  wc.on('did-finish-load', () => logger.debug('nav', '页面加载完成', { platform: id, url: safeUrl(wc.getURL()) }))
+  wc.on('did-finish-load', () => {
+    logger.debug('nav', '页面加载完成', { platform: id, url: safeUrl(wc.getURL()) })
+    if (id === current && !firstViewLoaded && uiReady) {
+      firstViewLoaded = true
+      logger.info('nav', '首屏页面加载完成', { platform: id, url: safeUrl(wc.getURL()), sinceStartMs: Date.now() - BOOT_TS })
+      // 首屏稳定后再开媒体状态轮询，不跟冷启动抢主线程
+      startMediaPoller()
+    }
+  })
 
   // 点开视频 → 弹出应用内独立窗口（主窗口留在列表页，关掉窗口即关掉该视频）
   wc.on('will-navigate', (e, url) => {
+    if (clientJump.isClientSchemeUrl(url)) {
+      e.preventDefault()
+      handleClientJump(id, url)
+      return
+    }
     if (!isVideoUrl(id, url)) return
     e.preventDefault()
     openVideoWindow(id, url)
@@ -1088,6 +1340,13 @@ function getView(id) {
     let imgUrl = params.mediaType === 'image' ? params.srcURL || '' : ''
     if (!imgUrl) imgUrl = await hitImageAt(wc, params.x, params.y)
     const tpl = []
+    // 本地待看清单：只在视频页出现
+    const wInfo = watchInfo(id, wc)
+    if (wInfo) {
+      const inList = mediaCenter.isInWatch(id, wc.getURL())
+      tpl.push({ label: inList ? '从待看清单移除' : '加入待看清单', click: () => toggleWatchFrom(id, wc) })
+      tpl.push({ type: 'separator' })
+    }
     // 爱奇艺专属：保存当前播放画面（借鉴官方客户端 save-snapshot-image）
     if (id === 'iqiyi') {
       tpl.push({ label: '保存当前播放画面…', click: () => saveVideoSnapshot(id, wc) })
@@ -1195,6 +1454,7 @@ function getView(id) {
       cwc.setWindowOpenHandler(makeWindowOpenHandler(cwc, id))
       registerCollect(cwc, id)
       watchMedia(cwc)
+      hookResumeCheck(cwc, id)
       cwc.on('dom-ready', () => injectPrecache(cwc, id))
     } catch (_) {
       /* 子窗口已销毁时忽略 */
@@ -1224,7 +1484,7 @@ function getView(id) {
   wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
     if (!isMainFrame) return
     if (failed.delete(id)) {
-      view.setVisible(id === current && !settingsOpen)
+      view.setVisible(id === current && !overlaysOpen())
       if (id === current) pushState()
     }
   })
@@ -1234,7 +1494,16 @@ function getView(id) {
   views.set(id, view)
   // 调试：HUB_FAILTEST=1 让首个平台故意加载不存在的域名，用来验证失败页
   const boot = process.env.HUB_FAILTEST === '1' && id === 'tencent' ? 'https://no-such-host.invalid/' : p.home
-  wc.loadURL(boot)
+  // 优酷：等 cookie 快照恢复完再发首次请求。启动时这段恢复与首窗并行跑，不挡窗口显示。
+  if (id === 'youku' && ykReadyPromise) {
+    ykReadyPromise.finally(() => {
+      try {
+        if (!wc.isDestroyed()) wc.loadURL(boot)
+      } catch (_) {}
+    })
+  } else {
+    wc.loadURL(boot)
+  }
   return view
 }
 
@@ -1258,7 +1527,7 @@ function switchPlatform(id) {
     // 用 reload 而非销毁视图：保留登录态，也不反复创建 WebContentsView。
     const v = views.get(id)
     logger.info('nav', '重新加载当前平台', { platform: id })
-    if (!failed.has(id) && !settingsOpen) v.setVisible(true)
+    if (!failed.has(id) && !overlaysOpen()) v.setVisible(true)
     reloadView(id)
     layout()
     pushState()
@@ -1283,7 +1552,7 @@ function switchPlatform(id) {
     // 首次创建的视图 getView 里已 loadURL，不必再 reload 造成双加载。
     if (existed) reloadView(id)
     // 该平台处于加载失败态时保持隐藏，让失败页显示；设置界面盖在上面时也先不显示
-    if (!failed.has(id) && !settingsOpen) v.setVisible(true)
+    if (!failed.has(id) && !overlaysOpen()) v.setVisible(true)
     layout()
   }
   pushState()
@@ -1323,6 +1592,968 @@ function pushState() {
   })
 }
 
+/* =========================================== 本地中心：待看 / 记录 / 续播 / 下载 / 迷你条 */
+
+function cliValue(argv, name) {
+  const p = name + '='
+  const hit = (argv || []).find((a) => typeof a === 'string' && a.startsWith(p))
+  return hit ? hit.slice(p.length) : ''
+}
+
+function cliHas(argv, name) {
+  return (argv || []).includes(name)
+}
+
+function cleanTitleText(t) {
+  return String(t || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160)
+}
+
+// 各平台「这是一个具体视频页」的判定（比 videoPopup 的规则宽：不改设置也允许加待看）
+const WATCH_PAGE_RULES = {
+  tencent: /^https?:\/\/(?:v|m)\.qq\.com\/x\/(?:cover|page|advplay|movie)\//i,
+  iqiyi: /^https?:\/\/(?:www\.)?iqiyi\.com\/(?:v_|tvg\/to_page_url)/i,
+  youku: /^https?:\/\/v\.youku\.com\/(?:video(?:\/|\?|$)|v_show\/id_)/i,
+  bili: /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/(?:video\/(?:BV|av)|bangumi\/play\/)/i,
+  douyin: /^https?:\/\/(?:www\.)?douyin\.com\/(?:video|note)\/\d+/i,
+}
+
+function looksLikeVideo(id, url) {
+  if (!url) return false
+  const re = WATCH_PAGE_RULES[id]
+  if (re && re.test(url)) return true
+  try {
+    const u = new URL(url)
+    if (id === 'douyin') return u.searchParams.has('modal_id')
+    if (id === 'tencent') return u.searchParams.has('vid') || u.searchParams.has('cid')
+    if (id === 'youku') return u.searchParams.has('vid')
+    if (id === 'iqiyi') return /\/v_[0-9a-z]+\.html/i.test(u.pathname)
+  } catch (_) {}
+  return false
+}
+
+function watchInfo(id, wc) {
+  if (!wc || wc.isDestroyed() || !PLATFORMS[id]) return null
+  try {
+    const url = wc.getURL()
+    if (!looksLikeVideo(id, url)) return null
+    const title = cleanTitleText(wc.getTitle()) || `${PLATFORMS[id].name} 视频`
+    return { platform: id, url, title }
+  } catch (_) {
+    return null
+  }
+}
+
+function addWatchFrom(id, wc) {
+  const info = watchInfo(id, wc)
+  if (!info) {
+    notify('当前页面不是视频页，点开具体视频后再加入待看')
+    return { ok: false, error: '当前页面不是视频页' }
+  }
+  const r = mediaCenter.watchAdd(info)
+  if (r.ok) {
+    if (r.added) notify(`已加入待看清单：${info.title.slice(0, 22)}`)
+    else notify('这部已经在待看清单里了')
+    logger.info('ui', '加入待看清单', { platform: id, title: info.title.slice(0, 40) })
+  }
+  return r
+}
+
+function toggleWatchFrom(id, wc) {
+  const info = watchInfo(id, wc)
+  if (!info) {
+    notify('当前页面不是视频页')
+    return { ok: false }
+  }
+  const r = mediaCenter.watchToggle(info)
+  if (r.ok) {
+    notify(r.added ? `已加入待看清单：${info.title.slice(0, 22)}` : '已从待看清单移除')
+    logger.info('ui', r.added ? '加入待看清单' : '移出待看清单', { platform: id, title: info.title.slice(0, 40) })
+  }
+  return r
+}
+
+/* ------------------------------------------- 播放状态轮询（记录 / 迷你条 / 媒体键共用） */
+
+const MEDIA_STATE_JS = `(() => {
+  try {
+    const vs = [...document.querySelectorAll('video')]
+    if (!vs.length) return null
+    let best = null
+    for (const v of vs) {
+      const d = Number(v.duration) || 0
+      const t = Number(v.currentTime) || 0
+      const cand = { t, d, paused: !!v.paused, muted: !!v.muted }
+      if (!best) { best = cand; continue }
+      if (best.paused && !cand.paused) best = cand
+      else if (best.paused === cand.paused && cand.d > best.d) best = cand
+    }
+    return best
+  } catch (_) { return null }
+})()`
+
+async function readMediaState(wc) {
+  let frames = []
+  try { frames = wc.mainFrame.framesInSubtree } catch (_) {}
+  if (!frames || !frames.length) frames = [wc.mainFrame]
+  // 个别页面 iframe 特别多：只查前 16 个（主页面优先），避免一次轮询跨几十个 frame 执行脚本
+  if (frames.length > 16) frames = frames.slice(0, 16)
+  let best = null
+  for (const f of frames) {
+    let st = null
+    try { st = await f.executeJavaScript(MEDIA_STATE_JS, false) } catch (_) {}
+    if (!st || typeof st !== 'object') continue
+    if (!best) { best = st; continue }
+    const bp = !!best.paused
+    const sp = !!st.paused
+    if (bp && !sp) best = st
+    else if (bp === sp && (Number(st.d) || 0) > (Number(best.d) || 0)) best = st
+  }
+  return best
+}
+
+/** 这个页面对用户可见吗？切走/被覆盖/隐藏的页面不轮询，省掉后台 executeJavaScript 与主进程唤醒 */
+function isPollableWc(wcId) {
+  const v = views.get(current)
+  if (v && !v.webContents.isDestroyed() && v.webContents.id === wcId) {
+    if (overlaysOpen()) return false
+    // 主窗收进托盘/最小化后：正在后台播放的继续轮询（要记进度、迷你条要显示），
+    // 已经停着的就不再每 5 秒空转，省掉主进程唤醒与页面脚本执行。
+    const shown = !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized())
+    return shown || playingWcs.has(wcId)
+  }
+  for (const w of videoWindows) {
+    if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized()) continue
+    if (w.webContents && w.webContents.id === wcId) return true
+  }
+  return false
+}
+
+async function pollMediaOnce() {
+  if (mediaPolling) return
+  if (bossHidden) return
+  mediaPolling = true
+  try {
+    for (const [wcId, wc] of [...trackedWcs]) {
+      if (!wc || wc.isDestroyed()) {
+        trackedWcs.delete(wcId)
+        trackedStates.delete(wcId)
+        continue
+      }
+      if (!isPollableWc(wcId)) continue
+      let url = ''
+      try { url = wc.getURL() } catch (_) {}
+      if (!/^https?:/i.test(url)) continue
+      const platform = contentPlatform.get(wcId)
+      if (!platform || !PLATFORMS[platform]) continue
+      const st = await readMediaState(wc)
+      if (!st) continue
+      const t = Number(st.t) || 0
+      const d = Number(st.d) || 0
+      if (!(d > 1) && !(t > 0)) continue
+      let title = ''
+      try { title = wc.getTitle() || '' } catch (_) {}
+      title = cleanTitleText(title)
+      const key = mediaCenter.canonicalKey(platform, url)
+      trackedStates.set(wcId, {
+        wcId,
+        platform,
+        url,
+        key,
+        title,
+        t,
+        d,
+        paused: !!st.paused,
+        muted: !!st.muted,
+        at: Date.now(),
+      })
+      // 只有具体视频页才记观看记录（首页/频道页的预览片不记，免得污染记录和续播提示）
+      if (key && looksLikeVideo(platform, url) && d > 5 && t >= 3 && t < d - 1) {
+        mediaCenter.touchHistory({ platform, key, url, title, t, d })
+      }
+    }
+  } catch (_) {
+  } finally {
+    mediaPolling = false
+  }
+}
+
+function startMediaPoller() {
+  if (mediaPollTimer) return
+  // 低资源模式轮询更稀；首轮也要等一个周期后再跑，冷启动头几秒不插一脚
+  const intervalMs = BOOT_PERF.low ? 8000 : 5000
+  mediaPollTimer = setInterval(() => { pollMediaOnce().catch(() => {}) }, intervalMs)
+}
+
+function freshMediaEntries() {
+  const now = Date.now()
+  const out = []
+  for (const e of trackedStates.values()) {
+    if (!e || now - e.at > 20000) continue
+    const wc = trackedWcs.get(e.wcId)
+    if (!wc || wc.isDestroyed()) continue
+    out.push(e)
+  }
+  return out
+}
+
+function wcOnScreen(wcId) {
+  const v = views.get(current)
+  if (v && !v.webContents.isDestroyed() && v.webContents.id === wcId) return true
+  for (const w of videoWindows) {
+    if (w.isDestroyed() || !w.isVisible()) continue
+    if (w.webContents && w.webContents.id === wcId) return true
+  }
+  return false
+}
+
+function activeMedia() {
+  const list = freshMediaEntries()
+  if (!list.length) return null
+  const rank = (e) => (e.paused ? 0 : 4) + (wcOnScreen(e.wcId) ? 2 : 0)
+  list.sort((a, b) => rank(b) - rank(a) || b.at - a.at)
+  const top = list[0]
+  // 只有后台隐藏视图里停着的旧视频时，不算「当前播放」
+  if (top.paused && !wcOnScreen(top.wcId)) return null
+  return top
+}
+
+/* ------------------------------------------------------------ 本地中心面板 */
+
+let libraryOverlayOpen = false
+
+function openLibraryPanel() {
+  showWindow()
+  if (!win || win.isDestroyed()) return
+  if (uiReady) {
+    try { win.webContents.send('ui:open-library') } catch (_) {}
+  } else pendingOpenLibrary = true
+}
+
+function libraryPayload() {
+  const base = mediaCenter.getAll()
+  const v = views.get(current)
+  let url = ''
+  let title = ''
+  try {
+    if (v && !v.webContents.isDestroyed()) {
+      url = v.webContents.getURL()
+      title = v.webContents.getTitle()
+    }
+  } catch (_) {}
+  return {
+    ...base,
+    current: {
+      id: current,
+      url,
+      title,
+      canAdd: looksLikeVideo(current, url),
+      inWatch: mediaCenter.isInWatch(current, url),
+    },
+  }
+}
+
+/** 从待看 / 记录里点开的条目：视频页进独立窗口（按设置），其余在当前视图里打开 */
+function openLibraryItem(item) {
+  const id = item && item.platform
+  const url = item && item.url
+  if (!id || !PLATFORMS[id] || !/^https?:\/\//i.test(String(url || ''))) {
+    return { ok: false, error: '条目地址无效' }
+  }
+  if (item.resume) {
+    const key = mediaCenter.canonicalKey(id, url)
+    if (key) autoResumeOnce.add(key)
+  }
+  logger.info('ui', '从本地中心打开', { platform: id, url: safeUrl(url), resume: !!item.resume })
+  if (
+    appSettings.get('videoPopup') &&
+    looksLikeVideo(id, url) &&
+    VIDEO_URL_RULES[id] &&
+    VIDEO_URL_RULES[id].test(url)
+  ) {
+    openVideoWindow(id, url)
+    return { ok: true, via: 'window' }
+  }
+  if (id !== current) switchPlatform(id)
+  const v = views.get(id)
+  if (!v || v.webContents.isDestroyed()) return { ok: false, error: '页面不可用' }
+  failed.delete(id)
+  if (!overlaysOpen()) v.setVisible(true)
+  try { v.webContents.loadURL(url) } catch (e) { return { ok: false, error: String((e && e.message) || e) } }
+  layout()
+  pushState()
+  return { ok: true, via: 'view' }
+}
+
+/* ------------------------------------------- 续播：本地记录 → 提示 → 跳进度 */
+
+const autoResumeOnce = new Set()
+const toastWindows = new Map() // toastId -> { w, wcId, t, timer }
+let resumeToastSeq = 0
+
+function closeToast(toastId) {
+  const entry = toastWindows.get(toastId)
+  if (!entry) return
+  toastWindows.delete(toastId)
+  if (entry.timer) clearTimeout(entry.timer)
+  try {
+    if (entry.w && !entry.w.isDestroyed()) entry.w.destroy()
+  } catch (_) {}
+}
+
+async function waitForVideo(wc, tries = 3, gap = 1400) {
+  for (let i = 0; i < tries; i++) {
+    if (!wc || wc.isDestroyed()) return false
+    let frames = []
+    try { frames = wc.mainFrame.framesInSubtree } catch (_) {}
+    if (!frames || !frames.length) frames = [wc.mainFrame]
+    for (const f of frames) {
+      try {
+        const ok = await f.executeJavaScript(
+          `(() => { try { return [...document.querySelectorAll('video')].some((v) => isFinite(v.duration) && v.duration > 1) } catch (_) { return false } })()`,
+          false,
+        )
+        if (ok) return true
+      } catch (_) {}
+    }
+    await new Promise((r) => setTimeout(r, gap))
+  }
+  return false
+}
+
+async function seekWcTo(wc, seconds) {
+  const target = Math.max(0, Number(seconds) || 0)
+  for (let i = 0; i < 18; i++) {
+    if (!wc || wc.isDestroyed()) return false
+    let frames = []
+    try { frames = wc.mainFrame.framesInSubtree } catch (_) {}
+    if (!frames || !frames.length) frames = [wc.mainFrame]
+    for (const f of frames) {
+      try {
+        const ok = await f.executeJavaScript(
+          `(() => {
+            try {
+              const vs = [...document.querySelectorAll('video')]
+              const v = vs.find((x) => isFinite(x.duration) && x.duration > 1) || vs[0]
+              if (!v) return false
+              const d = isFinite(v.duration) ? v.duration : 0
+              const go = d > 0 ? Math.min(${target}, Math.max(0, d - 2)) : ${target}
+              if (go > 0) v.currentTime = go
+              const p = v.play()
+              if (p && p.catch) p.catch(() => {})
+              return true
+            } catch (_) { return false }
+          })()`,
+          true,
+        )
+        if (ok) return true
+      } catch (_) {}
+    }
+    await new Promise((r) => setTimeout(r, 450))
+  }
+  return false
+}
+
+function showResumeToast(wc, id, rec) {
+  if (!win || win.isDestroyed()) return
+  const toastId = ++resumeToastSeq
+  const owner = (() => {
+    try { return BrowserWindow.fromWebContents(wc) || win } catch (_) { return win }
+  })()
+  const w = new BrowserWindow({
+    width: 392,
+    height: 92,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: '#1b1c1f',
+    title: '聚看 · 继续观看',
+    webPreferences: {
+      preload: path.join(__dirname, 'src', 'preload-resume.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  try { w.setAlwaysOnTop(true, 'floating') } catch (_) {}
+  const wcId = wc.id
+  const entry = { w, wcId, t: rec.t, timer: null }
+  toastWindows.set(toastId, entry)
+  w.loadFile(path.join(__dirname, 'ui', 'resume.html'), {
+    query: {
+      t: String(Math.floor(rec.t)),
+      title: cleanTitleText(rec.title || '').slice(0, 70),
+    },
+  })
+  w.once('ready-to-show', () => {
+    if (w.isDestroyed()) return
+    try {
+      if (owner && !owner.isDestroyed()) {
+        const b = owner.getBounds()
+        w.setPosition(Math.round(b.x + (b.width - 392) / 2), Math.round(b.y + b.height - 92 - 26))
+      }
+    } catch (_) {}
+    try { w.showInactive() } catch (_) {}
+  })
+  entry.timer = setTimeout(() => closeToast(toastId), 16000)
+  try {
+    wc.once('destroyed', () => closeToast(toastId))
+  } catch (_) {}
+  logger.info('ui', '提示续播', { platform: id, t: Math.floor(rec.t), title: (rec.title || '').slice(0, 40) })
+}
+
+async function scheduleResumeCheck(wc, id) {
+  let url = ''
+  try { url = wc.getURL() } catch (_) {}
+  // 不是具体视频页就不查观看记录（首页/频道页每加载一次都白算一遍）
+  if (!looksLikeVideo(id, url)) return
+  const key = mediaCenter.canonicalKey(id, url)
+  if (!key) return
+  const rec = mediaCenter.getHistory(key)
+  if (autoResumeOnce.has(key)) {
+    autoResumeOnce.delete(key)
+    if (rec && rec.t >= 6) {
+      setTimeout(() => { seekWcTo(wc, rec.t).catch(() => {}) }, 2200)
+    }
+    return
+  }
+  if (!appSettings.get('autoResume')) return
+  if (!rec || rec.t < 15) return
+  if (rec.d > 0 && rec.d - rec.t < 8) return
+  setTimeout(async () => {
+    if (!wc || wc.isDestroyed()) return
+    let now = ''
+    try { now = wc.getURL() } catch (_) {}
+    if (mediaCenter.canonicalKey(id, now) !== key) return
+    const ok = await waitForVideo(wc, 3, 1400)
+    if (!ok || wc.isDestroyed()) return
+    if (mediaCenter.canonicalKey(id, wc.getURL()) !== key) return
+    showResumeToast(wc, id, rec)
+  }, 1800)
+}
+
+function hookResumeCheck(wc, id) {
+  if (!wc || wc.isDestroyed()) return
+  wc.on('did-finish-load', () => {
+    scheduleResumeCheck(wc, id).catch(() => {})
+  })
+}
+
+/* ------------------------------------------------------------ 迷你播放条 */
+
+function isMiniBarSender(e) {
+  return !!(miniBar && !miniBar.isDestroyed() && e && e.sender && e.sender.id === miniBar.webContents.id)
+}
+
+function toggleMinibar(force) {
+  if (bossHidden && force) return null
+  if (miniBar && !miniBar.isDestroyed()) {
+    if (force === false) {
+      try { miniBar.hide() } catch (_) {}
+    } else if (miniBar.isVisible() && force !== true) {
+      try { miniBar.hide() } catch (_) {}
+    } else {
+      try { miniBar.showInactive() } catch (_) {}
+    }
+    return miniBar
+  }
+  let wa = { x: 0, y: 0, width: 1280, height: 720 }
+  try { wa = screen.getPrimaryDisplay().workArea } catch (_) {}
+  const w = new BrowserWindow({
+    width: MINIBAR_W,
+    height: MINIBAR_H,
+    x: Math.round(wa.x + wa.width - MINIBAR_W - 16),
+    y: Math.round(wa.y + wa.height - MINIBAR_H - 16),
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: '#1b1c1f',
+    title: '聚看 · 迷你播放条',
+    webPreferences: {
+      preload: path.join(__dirname, 'src', 'preload-minibar.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  miniBar = w
+  try { w.setAlwaysOnTop(true, 'floating') } catch (_) {}
+  w.loadFile(path.join(__dirname, 'ui', 'minibar.html'))
+  w.once('ready-to-show', () => {
+    if (miniBar === w && !w.isDestroyed()) {
+      try { w.showInactive() } catch (_) {}
+    }
+  })
+  w.on('closed', () => {
+    if (miniBar === w) miniBar = null
+  })
+  logger.info('ui', '打开迷你播放条')
+  return w
+}
+
+function miniBarState() {
+  const e = activeMedia()
+  const hasMedia = !!e
+  let muted = false
+  let wc = null
+  if (e) {
+    wc = trackedWcs.get(e.wcId) || null
+    if (wc && !wc.isDestroyed()) {
+      try { muted = wc.isAudioMuted() } catch (_) {}
+    }
+  }
+  const p = e ? PLATFORMS[e.platform] : null
+  return {
+    hasMedia,
+    platform: e ? e.platform : '',
+    platformName: p ? p.name : '',
+    title: e ? e.title || '' : '',
+    t: e ? e.t : 0,
+    d: e ? e.d : 0,
+    paused: e ? !!e.paused : true,
+    muted,
+  }
+}
+
+/* ------------------------------------------------------------ 播放控制 */
+
+const PAUSE_ALL_JS = `(() => {
+  let n = 0
+  try {
+    for (const v of document.querySelectorAll('video,audio')) {
+      try { if (!v.paused) { v.pause(); n++ } } catch (_) {}
+    }
+  } catch (_) {}
+  return n
+})()`
+
+const PLAY_ANY_JS = `(() => {
+  try {
+    const vs = [...document.querySelectorAll('video')]
+    const v = vs.filter((x) => x.currentTime > 0 || (isFinite(x.duration) && x.duration > 1)).sort((a, b) => (b.duration || 0) - (a.duration || 0))[0]
+    if (!v) return 'none'
+    const p = v.play()
+    if (p && p.catch) p.catch(() => {})
+    return 'played'
+  } catch (_) { return 'error' }
+})()`
+
+async function pauseAllMedia() {
+  for (const [, wc] of trackedWcs) {
+    if (!wc || wc.isDestroyed()) continue
+    let frames = []
+    try { frames = wc.mainFrame.framesInSubtree } catch (_) {}
+    if (!frames || !frames.length) frames = [wc.mainFrame]
+    for (const f of frames) {
+      try { await f.executeJavaScript(PAUSE_ALL_JS, true) } catch (_) {}
+    }
+  }
+}
+
+async function playMediaIn(wc) {
+  if (!wc || wc.isDestroyed()) return false
+  let frames = []
+  try { frames = wc.mainFrame.framesInSubtree } catch (_) {}
+  if (!frames || !frames.length) frames = [wc.mainFrame]
+  for (const f of frames) {
+    try {
+      const r = await f.executeJavaScript(PLAY_ANY_JS, true)
+      if (r === 'played') return true
+    } catch (_) {}
+  }
+  return false
+}
+
+async function togglePlayback() {
+  const active = activeMedia()
+  if (active && !active.paused) {
+    await pauseAllMedia()
+    return 'paused'
+  }
+  let wc = active ? trackedWcs.get(active.wcId) : null
+  if (!wc || wc.isDestroyed()) {
+    const v = views.get(current)
+    wc = v ? v.webContents : null
+  }
+  if (!wc || wc.isDestroyed()) return 'none'
+  const played = await playMediaIn(wc)
+  return played ? 'played' : 'none'
+}
+
+function toggleMuteActive() {
+  const active = activeMedia()
+  let wc = active ? trackedWcs.get(active.wcId) : null
+  if (!wc || wc.isDestroyed()) {
+    const v = views.get(current)
+    wc = v ? v.webContents : null
+  }
+  if (!wc || wc.isDestroyed()) return false
+  try {
+    const next = !wc.isAudioMuted()
+    wc.setAudioMuted(next)
+    return next
+  } catch (_) {
+    return false
+  }
+}
+
+/* ------------------------------------------------------------ 老板键（隐身） */
+
+function appWindows() {
+  const arr = []
+  if (win && !win.isDestroyed()) arr.push(win)
+  for (const w of videoWindows) if (!w.isDestroyed()) arr.push(w)
+  if (miniBar && !miniBar.isDestroyed()) arr.push(miniBar)
+  return arr
+}
+
+async function restoreFromBoss() {
+  if (!bossHidden) return
+  bossHidden = false
+  const prev = bossPrev
+  bossPrev = { visible: [], playing: [], muted: [] }
+  for (const id of prev.muted) {
+    const wc = trackedWcs.get(id)
+    if (wc && !wc.isDestroyed()) {
+      try { wc.setAudioMuted(false) } catch (_) {}
+    }
+  }
+  for (const w of prev.visible) {
+    if (w && !w.isDestroyed()) {
+      try { w.show() } catch (_) {}
+    }
+  }
+  for (const id of prev.playing) {
+    const wc = trackedWcs.get(id)
+    if (wc && !wc.isDestroyed()) playMediaIn(wc).catch(() => {})
+  }
+  if (tray) { try { tray.setToolTip('聚看 · 后台运行中') } catch (_) {} }
+  if (win && !win.isDestroyed()) {
+    try { win.webContents.send('app:boss', { hidden: false }) } catch (_) {}
+  }
+  logger.info('ui', '老板键：已恢复')
+}
+
+async function toggleBoss() {
+  if (!bossHidden) {
+    bossPrev = {
+      visible: appWindows().filter((w) => { try { return w.isVisible() } catch (_) { return false } }),
+      playing: freshMediaEntries().filter((e) => !e.paused).map((e) => e.wcId),
+      muted: [],
+    }
+    for (const [id, wc] of trackedWcs) {
+      if (!wc || wc.isDestroyed()) continue
+      try {
+        if (!wc.isAudioMuted()) {
+          bossPrev.muted.push(id)
+          wc.setAudioMuted(true)
+        }
+      } catch (_) {}
+    }
+    await pauseAllMedia()
+    for (const w of bossPrev.visible) {
+      try { w.hide() } catch (_) {}
+    }
+    bossHidden = true
+    if (tray) { try { tray.setToolTip('聚看 · 隐身中（Ctrl+Alt+H 恢复）') } catch (_) {} }
+    if (win && !win.isDestroyed()) {
+      try { win.webContents.send('app:boss', { hidden: true }) } catch (_) {}
+    }
+    logger.info('ui', '老板键：已隐身', { windows: bossPrev.visible.length })
+  } else {
+    await restoreFromBoss()
+  }
+  return { hidden: bossHidden }
+}
+
+/* ------------------------------------------------------------ 全局热键 / 跳转列表 */
+
+const GLOBAL_SHORTCUTS = [
+  { accel: 'CommandOrControl+Alt+H', label: '老板键', run: () => toggleBoss() },
+  { accel: 'CommandOrControl+Alt+M', label: '迷你播放条', run: () => toggleMinibar() },
+  { accel: 'MediaPlayPause', label: '媒体播放键', run: () => togglePlayback() },
+]
+
+function syncGlobalShortcuts() {
+  try { globalShortcut.unregisterAll() } catch (_) {}
+  globalHotkeyIssues = []
+  if (!appSettings.get('globalHotkeys')) {
+    logger.info('app', '全局热键已关闭')
+    return
+  }
+  for (const item of GLOBAL_SHORTCUTS) {
+    try {
+      const ok = globalShortcut.register(item.accel, () => {
+        Promise.resolve(item.run()).catch(() => {})
+      })
+      if (!ok) globalHotkeyIssues.push(item.label)
+    } catch (_) {
+      globalHotkeyIssues.push(item.label)
+    }
+  }
+  logger.info('app', '全局热键注册完成', { failed: globalHotkeyIssues.join('、') || '无' })
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: '显示聚看', click: showWindow },
+    { label: '待看 · 记录 · 下载…', click: () => openLibraryPanel() },
+    { label: '迷你播放条', click: () => toggleMinibar() },
+    { label: '播放 / 暂停', click: () => { togglePlayback().catch(() => {}) } },
+    { label: '老板键（隐身 / 恢复）', click: () => { toggleBoss().catch(() => {}) } },
+    { type: 'separator' },
+    {
+      label: '退出聚看',
+      click: () => {
+        reallyQuit = true
+        app.quit()
+      },
+    },
+  ])
+}
+
+function setupJumpList() {
+  if (process.platform !== 'win32') return
+  try {
+    const iconFile = path.join(__dirname, 'assets', 'icons', 'jukan.ico')
+    const platformTasks = PLATFORM_ORDER.map((id) => ({
+      type: 'task',
+      title: `打开${PLATFORMS[id].name}`,
+      description: `聚看 · ${PLATFORMS[id].name}`,
+      program: process.execPath,
+      args: `--platform=${id}`,
+      iconPath: iconFile,
+      iconIndex: 0,
+    }))
+    app.setJumpList([
+      { type: 'custom', name: '平台', items: platformTasks },
+      {
+        type: 'tasks',
+        items: [
+          {
+            type: 'task',
+            title: '待看与下载',
+            description: '打开聚看本地中心',
+            program: process.execPath,
+            args: '--open-library',
+            iconPath: iconFile,
+            iconIndex: 0,
+          },
+        ],
+      },
+    ])
+    logger.debug('app', 'Windows 跳转列表已设置')
+  } catch (e) {
+    logger.error('app', '设置跳转列表失败', { error: String((e && e.message) || e) })
+  }
+}
+
+/* ------------------------------------------- 客户端跳转接管（页面 → 聚看） */
+
+function injectClientGuard(wc, id) {
+  if (!wc || wc.isDestroyed()) return
+  if (!appSettings.get('clientJump')) return
+  const script = clientJump.PAGE_SCRIPT
+  if (!script) return
+  try { wc.executeJavaScript(script, false).catch(() => {}) } catch (_) {}
+}
+
+/** 把任意入口拿到的私有协议地址，翻回网页并在聚看里打开；翻不出来也拦住，不放去拉起官方客户端 */
+function handleClientJump(fallbackPlatform, raw) {
+  const rawStr = String(raw || '').trim()
+  const t = clientJump.translateClientUrl(rawStr, fallbackPlatform)
+  if (!t || !PLATFORMS[t.platform] || !/^https?:\/\//i.test(t.url || '')) {
+    logger.info('ui', '拦截客户端跳转（无对应网页地址）', { platform: fallbackPlatform, scheme: rawStr.slice(0, 32) })
+    return true
+  }
+  logger.info('ui', '客户端跳转改由聚看打开', { from: fallbackPlatform, to: t.platform, url: safeUrl(t.url) })
+  openClientTarget(t.platform, t.url)
+  return true
+}
+
+function openClientTarget(platform, url) {
+  if (!PLATFORMS[platform] || !/^https?:\/\//i.test(String(url || ''))) return false
+  if (
+    appSettings.get('videoPopup') &&
+    looksLikeVideo(platform, url) &&
+    VIDEO_URL_RULES[platform] &&
+    VIDEO_URL_RULES[platform].test(url)
+  ) {
+    openVideoWindow(platform, url)
+    return true
+  }
+  if (platform !== current) switchPlatform(platform)
+  const v = views.get(platform)
+  if (v && !v.webContents.isDestroyed()) {
+    failed.delete(platform)
+    if (!overlaysOpen()) v.setVisible(true)
+    try { v.webContents.loadURL(url) } catch (_) {}
+    layout()
+    pushState()
+  }
+  return true
+}
+
+function registerClientProtocols(on) {
+  try {
+    const r = clientJump.registerProtocols(app, !!on)
+    if (r && r.skipped) return
+    logger.info('app', on ? '接管客户端协议' : '释放客户端协议', {
+      platform: process.platform,
+      changed: r.changed,
+      unchanged: r.kept,
+      error: r.error || '',
+    })
+  } catch (e) {
+    logger.error('app', '注册客户端协议失败', { error: String((e && e.message) || e) })
+  }
+}
+
+/* ------------------------------------------- 本地中心 / 续播 / 下载 / 迷你条 IPC */
+
+ipcMain.handle('library:get', (e) => (isUiSender(e) ? libraryPayload() : null))
+ipcMain.handle('library:addCurrent', (e) => {
+  if (!isUiSender(e)) return null
+  const v = views.get(current)
+  if (!v || v.webContents.isDestroyed()) return { ok: false, error: '当前没有打开的页面' }
+  return addWatchFrom(current, v.webContents)
+})
+ipcMain.handle('library:open', (e, item) => (isUiSender(e) ? openLibraryItem(item) : null))
+ipcMain.handle('library:removeWatch', (e, key) => {
+  if (!isUiSender(e)) return null
+  mediaCenter.watchRemove(String(key || ''))
+  return libraryPayload()
+})
+ipcMain.handle('library:clearWatch', (e) => {
+  if (!isUiSender(e)) return null
+  mediaCenter.watchClear()
+  logger.info('ui', '清空待看清单')
+  return libraryPayload()
+})
+ipcMain.handle('library:removeHistory', (e, key) => {
+  if (!isUiSender(e)) return null
+  mediaCenter.historyRemove(String(key || ''))
+  return libraryPayload()
+})
+ipcMain.handle('library:clearHistory', (e) => {
+  if (!isUiSender(e)) return null
+  mediaCenter.historyClear()
+  logger.info('ui', '清空观看记录')
+  return libraryPayload()
+})
+ipcMain.handle('library:clearDownloads', (e) => {
+  if (!isUiSender(e)) return null
+  mediaCenter.downloadClearEnded()
+  return libraryPayload()
+})
+
+ipcMain.handle('downloads:action', async (e, payload) => {
+  if (!isUiSender(e)) return null
+  const id = payload && payload.id
+  const action = payload && payload.action
+  if (!id || !action) return { ok: false, error: '参数不完整' }
+  const task = mediaCenter.getAll().downloads.find((t) => t.id === id)
+  if (!task) return { ok: false, error: '任务不存在' }
+  if (action === 'pause') return downloadCenter.pause(id)
+  if (action === 'resume') return downloadCenter.resume(id)
+  if (action === 'cancel') return downloadCenter.cancel(id)
+  if (action === 'remove') {
+    if (downloadCenter.isLive(id)) return { ok: false, error: '任务还在进行中，先取消再移除' }
+    mediaCenter.downloadRemove(id)
+    return { ok: true }
+  }
+  if (action === 'openFile') {
+    if (!task.savePath) return { ok: false, error: '没有保存路径' }
+    try {
+      if (!fs.existsSync(task.savePath)) return { ok: false, error: '文件已被移动或删除' }
+      const err = await shell.openPath(task.savePath)
+      return err ? { ok: false, error: String(err) } : { ok: true }
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) }
+    }
+  }
+  if (action === 'openDir') {
+    try {
+      if (task.savePath && fs.existsSync(task.savePath)) {
+        shell.showItemInFolder(task.savePath)
+        return { ok: true }
+      }
+      const dir = task.savePath ? path.dirname(task.savePath) : downloadDir(task.platform)
+      fs.mkdirSync(dir, { recursive: true })
+      const err = await shell.openPath(dir)
+      return err ? { ok: false, error: String(err) } : { ok: true }
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) }
+    }
+  }
+  return { ok: false, error: '未知操作' }
+})
+
+ipcMain.handle('minibar:toggle', (e) => {
+  if (!isUiSender(e)) return null
+  const w = toggleMinibar(true)
+  return { ok: !!w }
+})
+
+ipcMain.handle('app:bossToggle', async (e) => {
+  if (!isUiSender(e)) return null
+  return toggleBoss()
+})
+
+ipcMain.handle('minibar:get', (e) => (isMiniBarSender(e) ? miniBarState() : null))
+
+ipcMain.handle('minibar:action', async (e, action) => {
+  if (!isMiniBarSender(e)) return null
+  if (action === 'togglePlay') {
+    const result = await togglePlayback()
+    return { ok: true, result, state: miniBarState() }
+  }
+  if (action === 'toggleMute') {
+    toggleMuteActive()
+    return { ok: true, state: miniBarState() }
+  }
+  if (action === 'showMain') {
+    showWindow()
+    return { ok: true }
+  }
+  return { ok: false }
+})
+
+ipcMain.on('minibar:close', (e) => {
+  if (!isMiniBarSender(e)) return
+  try { miniBar.close() } catch (_) {}
+})
+
+ipcMain.on('resume:choose', (e, action) => {
+  let toastId = null
+  for (const [tid, t] of toastWindows) {
+    if (t.w && !t.w.isDestroyed() && t.w.webContents.id === e.sender.id) {
+      toastId = tid
+      break
+    }
+  }
+  if (!toastId) return
+  const entry = toastWindows.get(toastId)
+  const wc = trackedWcs.get(entry.wcId)
+  const t = entry.t
+  closeToast(toastId)
+  if (action === 'continue' && wc && !wc.isDestroyed()) {
+    seekWcTo(wc, t).catch(() => {})
+    logger.info('ui', '续播：继续观看', { t: Math.floor(t) })
+  }
+})
+
 /* ---------------------------------------------------------------- IPC */
 
 // 素材预缓存：只读 preload 上报页面里成功显示的图片 URL → 主进程用该平台 session 回源采集。
@@ -1336,43 +2567,60 @@ ipcMain.on('precache:seen', (e, urls) => {
   } catch (_) {}
 })
 
-ipcMain.handle('boot', () => ({
-  platforms: Object.keys(PLATFORMS).map((id) => ({
-    id,
-    name: PLATFORMS[id].name,
-    brand: PLATFORMS[id].brand,
-  })),
-  current,
-}))
+ipcMain.handle('boot', (e) => {
+  if (!isUiSender(e)) return null
+  return {
+    platforms: Object.keys(PLATFORMS).map((id) => ({
+      id,
+      name: PLATFORMS[id].name,
+      brand: PLATFORMS[id].brand,
+    })),
+    current,
+  }
+})
 
-ipcMain.on('platform:switch', (_e, id) => switchPlatform(id))
+// 以下窗口/导航 IPC 只有主窗口 UI 能发（平台视图与子窗口的只读 preload 没有这些通道）
+ipcMain.on('platform:switch', (e, id) => {
+  if (!isUiSender(e)) return
+  switchPlatform(id)
+})
 
-ipcMain.on('nav:back', () => {
+ipcMain.on('nav:back', (e) => {
+  if (!isUiSender(e)) return
   const v = views.get(current)
   if (v && v.webContents.navigationHistory.canGoBack()) v.webContents.navigationHistory.goBack()
 })
 
-ipcMain.on('nav:forward', () => {
+ipcMain.on('nav:forward', (e) => {
+  if (!isUiSender(e)) return
   const v = views.get(current)
   if (v && v.webContents.navigationHistory.canGoForward()) v.webContents.navigationHistory.goForward()
 })
 
-ipcMain.on('nav:reload', () => {
+ipcMain.on('nav:reload', (e) => {
+  if (!isUiSender(e)) return
   const v = views.get(current)
   if (v) v.webContents.reload()
 })
 
-ipcMain.on('nav:home', () => {
+ipcMain.on('nav:home', (e) => {
+  if (!isUiSender(e)) return
   const v = views.get(current)
   if (v) v.webContents.loadURL(PLATFORMS[current].home)
 })
 
-ipcMain.on('win:minimize', () => win && win.minimize())
-ipcMain.on('win:maximize', () => {
-  if (!win) return
+ipcMain.on('win:minimize', (e) => {
+  if (!isUiSender(e)) return
+  if (win) win.minimize()
+})
+ipcMain.on('win:maximize', (e) => {
+  if (!isUiSender(e) || !win) return
   win.isMaximized() ? win.unmaximize() : win.maximize()
 })
-ipcMain.on('win:close', () => win && win.close())
+ipcMain.on('win:close', (e) => {
+  if (!isUiSender(e)) return
+  if (win) win.close()
+})
 
 /* ------------------------------------------------------------ 日志与设置界面 */
 
@@ -1441,16 +2689,34 @@ ipcMain.handle('logs:copyDiag', (e) => {
   }
 })
 
-// 设置界面打开时暂时隐藏平台视图（原生层会压住设置界面 DOM），关闭时按需恢复
+// 设置界面 / 本地中心打开时暂时隐藏平台视图（原生层会压住 DOM），关闭时按需恢复
+function overlaysOpen() {
+  return settingsOpen || libraryOpen
+}
+
+function syncOverlayVisibility() {
+  if (!win || win.isDestroyed()) return
+  const v = views.get(current)
+  if (!v || v.webContents.isDestroyed()) return
+  if (overlaysOpen()) v.setVisible(false)
+  else if (!failed.has(current)) {
+    v.setVisible(true)
+    layout()
+  }
+}
+
 ipcMain.on('settings:visible', (e, visible) => {
   if (!isUiSender(e)) return
   settingsOpen = !!visible
-  const v = views.get(current)
-  if (v && !v.webContents.isDestroyed()) {
-    if (settingsOpen) v.setVisible(false)
-    else if (!failed.has(current)) v.setVisible(true)
-  }
+  syncOverlayVisibility()
   logger.debug('ui', settingsOpen ? '打开设置界面' : '关闭设置界面')
+})
+
+ipcMain.on('library:visible', (e, visible) => {
+  if (!isUiSender(e)) return
+  libraryOpen = !!visible
+  syncOverlayVisibility()
+  logger.debug('ui', libraryOpen ? '打开本地中心' : '关闭本地中心')
 })
 
 /* ------------------------------------------------------------ 应用设置 / 缓存 / 账号 */
@@ -1604,33 +2870,79 @@ function appStatePayload() {
     chromium: process.versions.chrome,
     platform: process.platform,
     appliedHardwareDecode: HW_APPLIED.mode,
-    restartNeeded: s.hardwareDecode !== HW_APPLIED.mode,
+    restartNeeded:
+      (BOOT_DISABLE_GPU ? 'off' : s.hardwareDecode) !== HW_APPLIED.mode ||
+      (!!s.preferHighPerfGpu && !s.disableGpu) !== BOOT_HIGH_PERF ||
+      !!s.disableGpu !== BOOT_DISABLE_GPU ||
+      (s.lowSpecMode || 'auto') !== BOOT_PERF.mode,
+    lowSpec: {
+      mode: BOOT_PERF.mode,
+      low: BOOT_PERF.low,
+      cores: BOOT_PERF.cores,
+      memGB: BOOT_PERF.memGB,
+      reasons: BOOT_PERF.reasons.slice(),
+      flags: PERF_FLAGS.slice(),
+      gpuDisabled: BOOT_DISABLE_GPU,
+    },
     gpu: {
       videoDecode: gpuStatus.video_decode || 'unknown',
       gpuCompositing: gpuStatus.gpu_compositing || 'unknown',
+      adapters: hwdecode.winGpuStatus().adapters || [],
       va: hwdecode.vaStatus(),
     },
+    defaultSaveDir: defaultSaveRoot(),
+    saveDir: saveRootDir(),
     defaultCacheDir: path.join(app.getPath('userData'), 'asset-cache'),
     autostartPath: process.platform === 'linux' ? autostartFile() : '',
     dataDir: path.join(os.homedir(), '.jukan'),
     appDataDir: app.getPath('userData'),
     platformOrder: PLATFORM_ORDER,
+    globalHotkeysFailed: globalHotkeyIssues.slice(),
   }
 }
 
-ipcMain.handle('settings:get', (e) => (isUiSender(e) ? appStatePayload() : null))
+ipcMain.handle('settings:get', async (e) => {
+  if (!isUiSender(e)) return null
+  // 显卡列表改成「打开设置页时才采」：冷启动完全不碰 GPU 进程的信息收集，
+  // 老核显/老驱动机器上那一步可能拖几百毫秒甚至更久。结果会缓存，之后再开设置页秒回。
+  if (process.platform === 'win32' && !(hwdecode.winGpuStatus().adapters || []).length) {
+    if (!gpuCapturePromise) {
+      const t = Date.now()
+      gpuCapturePromise = hwdecode
+        .captureWinGpu(app)
+        .catch(() => null)
+        .then((g) => {
+          logger.debug('enhance', '显卡列表采集完成', { costMs: Date.now() - t, onDemand: true })
+          gpuCapturePromise = null
+          return g
+        })
+    }
+    try { await gpuCapturePromise } catch (_) {}
+  }
+  return appStatePayload()
+})
 ipcMain.handle('settings:update', (e, patch) => {
   if (!isUiSender(e)) return null
   const clean = {}
   if (patch && typeof patch === 'object') {
     if (patch.hardwareDecode !== undefined) clean.hardwareDecode = patch.hardwareDecode
+    if (patch.preferHighPerfGpu !== undefined) clean.preferHighPerfGpu = !!patch.preferHighPerfGpu
+    if (patch.disableGpu !== undefined) clean.disableGpu = !!patch.disableGpu
+    if (patch.lowSpecMode !== undefined && ['auto', 'on', 'off'].includes(patch.lowSpecMode)) {
+      clean.lowSpecMode = patch.lowSpecMode
+    }
     if (patch.videoPopup !== undefined) clean.videoPopup = !!patch.videoPopup
     if (patch.closeToTray !== undefined) clean.closeToTray = !!patch.closeToTray
     if (patch.minimizeToTray !== undefined) clean.minimizeToTray = !!patch.minimizeToTray
+    if (patch.startMinimized !== undefined) clean.startMinimized = !!patch.startMinimized
     if (patch.autostart !== undefined) clean.autostart = !!patch.autostart
     if (patch.startPlatform !== undefined) clean.startPlatform = patch.startPlatform
     if (patch.precache !== undefined) clean.precache = !!patch.precache
     if (patch.preventSleep !== undefined) clean.preventSleep = !!patch.preventSleep
+    if (patch.autoResume !== undefined) clean.autoResume = !!patch.autoResume
+    if (patch.globalHotkeys !== undefined) clean.globalHotkeys = !!patch.globalHotkeys
+    if (patch.clientJump !== undefined) clean.clientJump = !!patch.clientJump
+    if (patch.saveDir !== undefined && typeof patch.saveDir === 'string') clean.saveDir = patch.saveDir
   }
   const before = appSettings.getAll()
   appSettings.update(clean)
@@ -1639,6 +2951,11 @@ ipcMain.handle('settings:update', (e, patch) => {
     if (!r.ok) logger.error('ui', '设置开机自启失败', { error: r.error || '' })
   }
   if (clean.preventSleep !== undefined) syncSleepBlocker()
+  if (clean.globalHotkeys !== undefined && clean.globalHotkeys !== before.globalHotkeys) syncGlobalShortcuts()
+  if (clean.clientJump !== undefined && clean.clientJump !== before.clientJump) {
+    registerClientProtocols(clean.clientJump)
+    logger.info('ui', clean.clientJump ? '已接管客户端跳转' : '已取消客户端跳转接管')
+  }
   if (clean.precache !== undefined) {
     // 关闭后立即停止当前轮采集（已有缓存保留）；重新打开即刻恢复
     try {
@@ -1658,6 +2975,8 @@ ipcMain.handle('settings:reset', (e) => {
     if (assetCache.resume) assetCache.resume()
   } catch (_) {}
   syncSleepBlocker()
+  syncGlobalShortcuts()
+  registerClientProtocols(!!appSettings.get('clientJump'))
   logger.info('ui', '已恢复默认设置')
   return appStatePayload()
 })
@@ -1683,7 +3002,8 @@ ipcMain.on('app:relaunch', (e) => {
   logger.info('ui', '重启聚看以应用设置')
   logger.flushAll()
   reallyQuit = true
-  app.relaunch()
+  // --show：从设置页点「立即重启」时强制把主窗口显示出来（即使开了启动时收进托盘）
+  app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--show').concat('--show') })
   app.quit()
 })
 
@@ -1730,6 +3050,41 @@ ipcMain.handle('cache:chooseDir', async (e) => {
     return { ok: true, info: cacheInfo() }
   } catch (err) {
     return { error: String((err && err.message) || err) }
+  }
+})
+ipcMain.handle('save:chooseDir', async (e) => {
+  if (!isUiSender(e)) return null
+  const cur = saveRootDir()
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: '选择存图与下载目录',
+      defaultPath: cur,
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (canceled || !filePaths || !filePaths[0]) return { canceled: true }
+    const picked = path.resolve(filePaths[0])
+    appSettings.update({ saveDir: picked === defaultSaveRoot() ? '' : picked })
+    try {
+      fs.mkdirSync(picked, { recursive: true })
+    } catch (_) {}
+    logger.info('ui', '更改存图与下载目录', { dir: picked })
+    return { ok: true, saveDir: picked }
+  } catch (err) {
+    return { error: String((err && err.message) || err) }
+  }
+})
+ipcMain.handle('save:openDir', async (e) => {
+  if (!isUiSender(e)) return { ok: false }
+  try {
+    const d = saveRootDir()
+    try {
+      fs.mkdirSync(d, { recursive: true })
+    } catch (_) {}
+    const err = await shell.openPath(d)
+    if (err) return { ok: false, error: String(err) }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) }
   }
 })
 ipcMain.handle('cache:openDir', async (e) => {
@@ -1794,12 +3149,47 @@ ipcMain.handle('accounts:logout', async (e, id) => {
 // 而不是再起一个进程（否则两套登录态、两路音频同时响）。
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
-  app.quit()
-} else {
-  app.on('second-instance', () => showWindow())
+  // 拿不到锁说明已有实例在跑：立刻退出，别再继续执行 whenReady 建出第二个窗口
+  app.exit(0)
+}
+
+/** 处理第二次启动带来的参数（只在已启动好的实例里执行） */
+function handleSecondArgs(list) {
+  const schemeArg = list.find((a) => clientJump.isClientSchemeUrl(a))
+  if (schemeArg) {
+    showWindow()
+    handleClientJump(current, schemeArg)
+    return
+  }
+  const pid = cliValue(list, '--platform')
+  if (pid && PLATFORMS[pid] && pid !== current) {
+    showWindow()
+    switchPlatform(pid)
+    return
+  }
+  if (cliHas(list, '--open-library')) {
+    openLibraryPanel()
+    return
+  }
+  showWindow()
+}
+
+if (gotLock) {
+  app.on('second-instance', (_e, argv) => {
+    const list = Array.isArray(argv) ? argv : []
+    // 首窗或界面还没就绪（正在启动）：先记下来，等界面和首个平台就绪后再处理，
+    // 不在这里另建窗口，否则「启动时又点了一下图标」会出现两个主窗口。
+    if (!bootDone || !uiReady) {
+      pendingShow = true
+      pendingSecondArgs = list
+      return
+    }
+    handleSecondArgs(list)
+  })
 }
 
 app.whenReady().then(async () => {
+  if (!gotLock) return
   // Windows 任务栏要靠 AppUserModelID 才能正确归组并显示我们的图标，
   // 否则会挂在 electron.exe 名下、图标显示成默认原子
   if (process.platform === 'win32') app.setAppUserModelId('com.jukan.app')
@@ -1810,16 +3200,34 @@ app.whenReady().then(async () => {
     node: process.versions.node,
     system: `${process.platform} ${process.arch}`,
     logs: logger.dirPath(),
+    toReadyMs: Date.now() - BOOT_TS,
+    cores: BOOT_PERF.cores,
+    memGB: BOOT_PERF.memGB,
+    lowSpec: BOOT_PERF.low,
+    lowSpecReasons: BOOT_PERF.reasons,
+    perfFlags: PERF_FLAGS,
+    gpuDisabled: BOOT_DISABLE_GPU,
   })
-  // 开机自启：以设置为准同步一次（安装路径变化时自动修正 autostart 条目；关掉时清掉残留文件）
-  try {
-    applyAutostart(!!appSettings.get('autostart'))
-  } catch (_) {}
-  // 素材预缓存轮转：清旧 preload，把上次 session 提升为本次 preload，再开空 session 采集本次。
-  // 目录可在设置里改（appSettings.cacheDir），默认 userData/asset-cache。
+
+  // ① 先把窗口建出来：让界面立刻开始加载和显示。其余启动准备都放到首窗之后并行做。
+  createWindow()
+  // 素材预取在首屏稳定后才启动（队列照收，冷启动头 8~12 秒不抢网络/磁盘）
+  assetCache.hold(BOOT_PERF.low ? 12000 : 8000)
+  // 兜底：首屏若加载失败/超时，也要有媒体轮询（正常会在首屏加载完成后立刻启动）
+  setTimeout(() => {
+    try { startMediaPoller() } catch (_) {}
+  }, BOOT_PERF.low ? 14000 : 9000)
+
+  // ② 素材预缓存轮转：旧 preload 改名到 .trash-*（毫秒级），后台异步删；session 提升为 preload。
+  //    （平台视图要等界面加载完成才创建，这里先做完即可）
+  const tRotate = Date.now()
   assetCache.rotate({ baseDir: appSettings.get('cacheDir') || undefined })
-  // 优酷专属：先恢复 cookie 快照、把 x5sec 统一到 .youku.com，再创建窗口加载页面，
-  // 保证验证通过后的状态在彻底杀后台再开时也能带上。失败不影响启动。
+  const rotateMs = Date.now() - tRotate
+
+  // ④ 优酷专属保活：恢复 cookie 快照 / 统一 x5sec。这里不再 await（以前在冷启动时它单独
+  //    就能耗掉约 1 秒，而且挡在建窗前面）；只有真要加载优酷视图时（getView 里）才等它。
+  const tYk = Date.now()
+  let ykMs = 0
   try {
     const ykKeep = youkuSessionKeep.createKeeper({
       ses: session.fromPartition(PLATFORMS.youku.partition),
@@ -1831,18 +3239,62 @@ app.whenReady().then(async () => {
       },
     })
     global.__ykKeep = ykKeep
-    const st = await ykKeep.start()
-    logger.info('enhance', '优酷验证状态保活', {
-      enabled: platformCfg.isOn('sessionKeep', 'youku'),
-      restored: st && st.restored,
-      promoted: st && st.promoted,
-    })
-    if (process.env.HUB_YK_DEBUG === '1') console.log('[youku-keep] ready', JSON.stringify(st))
+    ykReadyPromise = ykKeep
+      .start()
+      .then((st) => {
+        ykMs = Date.now() - tYk
+        logger.info('enhance', '优酷验证状态保活', {
+          enabled: platformCfg.isOn('sessionKeep', 'youku'),
+          restored: st && st.restored,
+          promoted: st && st.promoted,
+          costMs: ykMs,
+        })
+        if (process.env.HUB_YK_DEBUG === '1') console.log('[youku-keep] ready', JSON.stringify(st))
+        return st
+      })
+      .catch((e) => {
+        logger.error('enhance', '优酷保活初始化失败', { error: String(e && e.message) })
+        console.warn('[youku-keep] 初始化失败（忽略）:', e && e.message)
+        return null
+      })
   } catch (e) {
     logger.error('enhance', '优酷保活初始化失败', { error: String(e && e.message) })
-    console.warn('[youku-keep] 初始化失败（忽略）:', e && e.message)
   }
-  createWindow()
+
+  // ⑤ 显卡列表改成打开设置页时再采（见 settings:get），冷启动完全不碰 GPU 进程。
+
+  // ⑥ 系统集成全部错峰到首屏之后：开机自启/协议接管/全局热键 2.2~3.5 秒后再做，
+  //    Windows 跳转列表（要调 Shell COM）再往后放，避免和首屏加载抢主线程/系统资源。
+  const tSys = Date.now()
+  const sysDelay = BOOT_PERF.low ? 3500 : 2200
+  const jumpDelay = BOOT_PERF.low ? 9000 : 5500
+  setTimeout(() => {
+    try {
+      applyAutostart(!!appSettings.get('autostart'))
+    } catch (_) {}
+    try {
+      registerClientProtocols(!!appSettings.get('clientJump'))
+    } catch (_) {}
+    try {
+      syncGlobalShortcuts()
+    } catch (_) {}
+    logger.info('app', '系统集成就绪', {
+      sysMs: Date.now() - tSys,
+      sinceStartMs: Date.now() - BOOT_TS,
+    })
+  }, sysDelay)
+  setTimeout(() => {
+    try {
+      setupJumpList()
+    } catch (_) {}
+    logger.info('app', '启动准备完成', {
+      rotateMs,
+      lowSpec: BOOT_PERF.low,
+      jumpDelay,
+      sinceStartMs: Date.now() - BOOT_TS,
+    })
+  }, jumpDelay)
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
     else showWindow()
@@ -1879,6 +3331,10 @@ app.on('will-quit', () => {
   try {
     if (global.__ykKeep) global.__ykKeep.flushSync()
   } catch (_) {}
+  try { if (mediaPollTimer) clearInterval(mediaPollTimer) } catch (_) {}
+  try { for (const tid of [...toastWindows.keys()]) closeToast(tid) } catch (_) {}
+  try { mediaCenter.flushAll() } catch (_) {}
+  try { globalShortcut.unregisterAll() } catch (_) {}
   logger.info('app', '聚看退出')
   logger.flushAll()
   console.log('[will-quit]')

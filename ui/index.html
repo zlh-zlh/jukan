@@ -29,6 +29,9 @@
         <button class="ico" id="home" title="首页">
           <svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8H4z" /></svg>
         </button>
+        <button class="ico" id="library-btn" title="待看 · 记录 · 下载">
+          <svg viewBox="0 0 24 24"><path d="M7 4h10a1.5 1.5 0 0 1 1.5 1.5V20l-6.5-3.6L5.5 20V5.5A1.5 1.5 0 0 1 7 4z" /></svg>
+        </button>
         <button class="ico" id="settings-btn" title="设置">
           <svg viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="3" />
@@ -117,7 +120,7 @@
               <div class="row">
                 <div class="row-text">
                   <div class="row-name">开机自动启动</div>
-                  <div class="row-desc" id="autostart-desc">登录系统后自动打开聚看（Linux 会写入 ~/.config/autostart/jukan.desktop）</div>
+                  <div class="row-desc" id="autostart-desc">登录系统后自动打开聚看；开机时要不要直接缩进托盘，看下面「启动时收进托盘」</div>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="autostart" />
@@ -146,6 +149,28 @@
                   <span class="track"></span>
                 </label>
               </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">启动时收进托盘</div>
+                  <div class="row-desc">打开聚看时不弹主窗口，直接缩到托盘后台（开机自启也一样）；点托盘图标叫回来</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="start-minimized" />
+                  <span class="track"></span>
+                </label>
+              </div>
+
+              <div class="sec-title">页面</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">屏蔽客户端跳转</div>
+                  <div class="row-desc">藏掉网页里的「打开客户端 / 下载客户端 / APP 内打开」入口，点了也留在聚看；腾讯视频、爱奇艺、优酷、哔哩哔哩、抖音的客户端链接（tencentvideo://、iqiyi:// 等）改由聚看打开，不再拉起官方客户端</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="client-jump" />
+                  <span class="track"></span>
+                </label>
+              </div>
             </section>
 
             <!-- 播放 -->
@@ -162,6 +187,37 @@
                   <option value="off">关闭（软解）</option>
                 </select>
               </div>
+              <div class="row" id="row-high-perf">
+                <div class="row-text">
+                  <div class="row-name">优先使用高性能显卡</div>
+                  <div class="row-desc">双显卡笔记本用（核显 + 独显，仅 Windows）：让聚看跑在独立显卡上，解码和网页合成走独显；重启生效</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="prefer-high-perf" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">关闭显卡加速（兼容老显卡）</div>
+                  <div class="row-desc">老 Intel / AMD 核显或驱动异常导致卡顿、花屏时打开：不再初始化 GPU 进程，网页改由 CPU 合成；开启后硬件解码同步关闭（二者互斥），更吃 CPU，平常不用开；重启生效</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="disable-gpu" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">低资源模式（老电脑 / x86 核显）</div>
+                  <div class="row-desc">自动：4 核及以下或内存小于 8GB 时启用；启用后限制渲染进程数量、放缓后台素材预取与页面扫描，冷启动时不把系统和磁盘占满；重启生效</div>
+                </div>
+                <select id="low-spec-mode" class="sel">
+                  <option value="auto">自动（推荐）</option>
+                  <option value="on">开启</option>
+                  <option value="off">关闭</option>
+                </select>
+              </div>
               <div class="row">
                 <div class="row-text">
                   <div class="row-name">播放时阻止息屏</div>
@@ -173,7 +229,7 @@
                 </label>
               </div>
               <div class="restart-bar" id="restart-bar" hidden>
-                <span>硬件解码设置已保存，重启聚看后生效</span>
+                <span>解码 / 显卡 / 低资源模式设置已保存，重启聚看后生效</span>
                 <button class="btn small" id="app-relaunch">立即重启</button>
               </div>
 
@@ -185,6 +241,16 @@
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="video-popup" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">记住播放进度</div>
+                  <div class="row-desc">再次打开同一部片子会提示从上次看到的位置继续；进度只记在本机「观看记录」里（顶栏书签图标可看）</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="resume-watch" />
                   <span class="track"></span>
                 </label>
               </div>
@@ -218,6 +284,20 @@
                 <button class="btn" id="cache-choose">更改目录…</button>
                 <button class="btn" id="cache-open">打开目录</button>
                 <button class="btn" id="cache-refresh">刷新占用</button>
+              </div>
+
+              <div class="sec-title">存图与下载</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">存图与下载目录</div>
+                  <div class="row-desc">另存图片、图集和网页触发的下载都放这里，按平台分子文件夹；默认在「图片\聚看」下</div>
+                </div>
+              </div>
+              <div class="log-path" id="save-path">—</div>
+              <div class="btn-row">
+                <button class="btn" id="save-choose">更改目录…</button>
+                <button class="btn" id="save-open">打开目录</button>
+                <button class="btn" id="save-reset">恢复默认</button>
               </div>
 
               <div class="sec-title">清理</div>
@@ -255,6 +335,36 @@
                   <span class="key-name">关闭设置面板</span>
                   <span class="key-combo"><kbd>Esc</kbd></span>
                 </div>
+              </div>
+              <div class="sec-title">全局热键（聚看在后台也生效）</div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-name">启用全局热键</div>
+                  <div class="row-desc">老板键、迷你播放条和媒体播放键；被其它软件占用时下面会提示</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="global-hotkeys" />
+                  <span class="track"></span>
+                </label>
+              </div>
+              <div class="keys">
+                <div class="key-row">
+                  <span class="key-name">老板键：隐藏全部窗口、暂停并静音</span>
+                  <span class="key-combo"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>H</kbd></span>
+                </div>
+                <div class="key-row">
+                  <span class="key-name">显示 / 隐藏迷你播放条</span>
+                  <span class="key-combo"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd></span>
+                </div>
+                <div class="key-row">
+                  <span class="key-name">播放 / 暂停当前视频</span>
+                  <span class="key-combo"><kbd>媒体播放键</kbd></span>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="btn small" id="minibar-open">打开迷你播放条</button>
+                <button class="btn small" id="boss-try">老板键隐身</button>
+                <span class="lib-inline-note" id="hotkey-state"></span>
               </div>
               <div class="sec-title">平台播放器热键</div>
               <div class="hint-card">
@@ -348,7 +458,7 @@
               <div class="row">
                 <div class="row-text">
                   <div class="row-name">设置与日志</div>
-                  <div class="row-desc">~/.jukan/（隐藏目录）：settings.json、logging.json、logs/</div>
+                  <div class="row-desc">~/.jukan/（隐藏目录）：settings.json、logging.json、logs/，以及本地中心的 watchlist.json、history.json、downloads.json</div>
                 </div>
                 <button class="btn small" data-dir="jukan">打开目录</button>
               </div>
@@ -363,7 +473,7 @@
               <div class="row">
                 <div class="row-text">
                   <div class="row-name">恢复默认设置</div>
-                  <div class="row-desc">把通用、播放、缓存开关恢复默认；不会退出登录，也不会删除缓存、日志和自定义缓存目录</div>
+                  <div class="row-desc">把通用、播放、缓存开关恢复默认；不会退出登录，也不会删除缓存、日志，并保留自定义缓存目录、存图/下载目录与上次停留的平台</div>
                 </div>
                 <button class="btn small danger" id="reset-settings">恢复默认</button>
               </div>
@@ -373,6 +483,62 @@
 
         <div class="settings-foot">
           <span class="settings-note" id="settings-note">设置保存在 ~/.jukan/settings.json · 修改立即生效</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 本地中心：待看 / 观看记录 / 下载（数据只存本机） -->
+    <div class="settings" id="library-panel" hidden>
+      <div class="settings-card lib-card">
+        <div class="settings-head">
+          <div>
+            <h1>本地中心</h1>
+            <p>待看清单 · 观看记录 · 下载任务 · 全部只保存在本机 ~/.jukan/，不上传</p>
+          </div>
+          <button class="ico" id="library-close" title="关闭本地中心">
+            <svg viewBox="0 0 24 24"><path d="M7 7l10 10" /><path d="M17 7L7 17" /></svg>
+          </button>
+        </div>
+        <div class="lib-tabs" id="lib-tabs">
+          <button class="lib-tab active" data-tab="watch">待看清单<span class="lib-count" id="lib-count-watch">0</span></button>
+          <button class="lib-tab" data-tab="history">观看记录<span class="lib-count" id="lib-count-history">0</span></button>
+          <button class="lib-tab" data-tab="downloads">下载<span class="lib-count" id="lib-count-downloads">0</span></button>
+        </div>
+        <div class="settings-content lib-content">
+          <section class="pane" data-libpane="watch">
+            <div class="sec-head">
+              <div class="sec-title">待看清单</div>
+              <div class="lib-head-actions">
+                <button class="linkbtn" id="lib-add-current">把当前页加入待看</button>
+                <button class="linkbtn danger-link" id="lib-clear-watch">清空</button>
+              </div>
+            </div>
+            <div class="hint-card">在视频页点右键也能「加入待看清单」；点条目的「继续看」直接在聚看里打开，记过进度会接着播。</div>
+            <div class="lib-list" id="lib-watch-list"></div>
+          </section>
+          <section class="pane" data-libpane="history" hidden>
+            <div class="sec-head">
+              <div class="sec-title">观看记录</div>
+              <div class="lib-head-actions">
+                <button class="linkbtn danger-link" id="lib-clear-history">清空记录</button>
+              </div>
+            </div>
+            <div class="hint-card">看过的视频自动记在这里，按最近观看排序；点「继续看」从上次位置接着播。</div>
+            <div class="lib-list" id="lib-history-list"></div>
+          </section>
+          <section class="pane" data-libpane="downloads" hidden>
+            <div class="sec-head">
+              <div class="sec-title">下载</div>
+              <div class="lib-head-actions">
+                <button class="linkbtn danger-link" id="lib-clear-downloads">清除已结束</button>
+              </div>
+            </div>
+            <div class="hint-card">网页触发的下载和聚看里另存的图片都记在这里，支持暂停、继续、取消；完成后可直接打开文件或所在文件夹。聚看退出时还没下完的任务会标为「已中断」（无法继续），移除记录后重新下载即可。</div>
+            <div class="lib-list" id="lib-download-list"></div>
+          </section>
+        </div>
+        <div class="settings-foot">
+          <span class="settings-note" id="library-note">数据保存在 ~/.jukan/：watchlist.json · history.json · downloads.json</span>
         </div>
       </div>
     </div>

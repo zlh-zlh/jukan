@@ -66,13 +66,74 @@ function vaStatus() {
   }
 }
 
+/* ------------------------------------------------ Windows：显卡与解码信息 */
+
+// 来自本机各家 Windows 客户端实测：
+//  - 腾讯视频 / 爱奇艺：系统解码器优先（D3D11 / DXVA2），多显卡机器按显卡分别探测能力；
+//  - 优酷（Electron）：Windows 下启动期加 --disable-gpu-sandbox，避免个别驱动/安全软件下 GPU 进程起不来；
+//  - 抖音（Electron 39）：basic 级 GPU 信息 + 性能采样，不做额外禁用。
+// Electron 在 Windows 上默认走 D3D11 硬解；这里只补探测信息与显卡选择。
+
+const VENDOR_NAMES = { '0x1002': 'AMD', '0x1022': 'AMD', '0x10de': 'NVIDIA', '0x8086': 'Intel', '0x5143': 'Qualcomm', '0x1414': 'Microsoft' }
+
+let winGpu = null
+
+function normalizeVendor(v) {
+  if (v === undefined || v === null) return ''
+  const s = String(v).toLowerCase()
+  if (/^0x/.test(s)) return s
+  const n = Number(v)
+  if (Number.isFinite(n)) return '0x' + n.toString(16)
+  return s
+}
+
+/** 读一次 Windows 显卡列表（app ready 之后调用，缓存给设置界面） */
+async function captureWinGpu(app) {
+  if (process.platform !== 'win32' || !app || typeof app.getGPUInfo !== 'function') return null
+  try {
+    const info = await app.getGPUInfo('basic')
+    const devs = Array.isArray(info && info.gpuDevice) ? info.gpuDevice : []
+    const adapters = []
+    for (const d of devs) {
+      const vendor = normalizeVendor(d.vendorId)
+      const device = normalizeVendor(d.deviceId)
+      // 0x1414（Microsoft Basic Render Driver）是软件兜底，不算显卡
+      if (!vendor || vendor === '0x1414') continue
+      const vendorName = VENDOR_NAMES[vendor] || vendor
+      adapters.push({
+        vendor,
+        device,
+        active: !!d.active,
+        label: `${vendorName}${device ? ' ' + device : ''}`,
+      })
+    }
+    winGpu = { adapters, active: (adapters.find((a) => a.active) || {}).label || '' }
+    return winGpu
+  } catch (_) {
+    return null
+  }
+}
+
+function winGpuStatus() {
+  return winGpu || { adapters: [], active: '' }
+}
+
 /**
  * 把硬件解码模式转成 Chromium 启动开关。
  * 返回 { mode, flags }，flags 仅用于日志/界面展示。
+ * opts.preferHighPerfGpu：双显卡机器强制用高性能独显（Windows）
  */
-function applyFlags(commandLine, mode, platform = process.platform) {
+function applyFlags(commandLine, mode, platform = process.platform, opts = {}) {
   const m = ['auto', 'on', 'off'].includes(mode) ? mode : 'auto'
   const flags = []
+  if (platform === 'win32') {
+    // 优酷 Windows 客户端同款：不关硬解，只关 GPU 进程沙箱，兼容差驱动/安全软件
+    commandLine.appendSwitch('disable-gpu-sandbox')
+    if (opts && opts.preferHighPerfGpu) {
+      commandLine.appendSwitch('force_high_performance_gpu')
+      flags.push('--force_high_performance_gpu')
+    }
+  }
   if (m === 'off') {
     commandLine.appendSwitch('disable-accelerated-video-decode')
     flags.push('--disable-accelerated-video-decode')
@@ -85,7 +146,13 @@ function applyFlags(commandLine, mode, platform = process.platform) {
       commandLine.appendSwitch('enable-features', 'VaapiVideoDecoder,AcceleratedVideoDecodeLinuxGL')
       flags.push('--ignore-gpu-blocklist')
       flags.push('--enable-features=VaapiVideoDecoder,AcceleratedVideoDecodeLinuxGL')
-    } else if (platform === 'win32' || platform === 'darwin') {
+    } else if (platform === 'win32') {
+      commandLine.appendSwitch('ignore-gpu-blocklist')
+      // 和腾讯视频/爱奇艺的“系统解码优先”对齐：允许 Chromium 使用系统 HEVC 硬解
+      commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport')
+      flags.push('--ignore-gpu-blocklist')
+      flags.push('--enable-features=PlatformHEVCDecoderSupport')
+    } else if (platform === 'darwin') {
       commandLine.appendSwitch('ignore-gpu-blocklist')
       flags.push('--ignore-gpu-blocklist')
     }
@@ -95,4 +162,4 @@ function applyFlags(commandLine, mode, platform = process.platform) {
   return { mode: m, flags }
 }
 
-module.exports = { vaStatus, applyFlags }
+module.exports = { vaStatus, applyFlags, captureWinGpu, winGpuStatus }
