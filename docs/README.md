@@ -27,8 +27,10 @@ sudo dpkg -i jukan_1.7.4_amd64.deb && sudo apt -f install
   安装时 `apt` 会自动补齐；若 `dpkg -i` 报缺依赖，执行 `sudo apt -f install`。
 - 启动：应用菜单里的「聚看」，或终端执行 `jukan`。
 - 卸载：`sudo apt remove jukan`。用户数据目录不会被自动删除，见下。
-- Windows 版用根目录 `electron-builder.yml` 构建（`npm install && npm run dist:win`），产物在 `out/`：
-  NSIS 安装包、便携版 exe 与 zip，文件名形如 `jukan-<版本>-win-x64-setup.exe`。
+- Windows：GitHub Releases 提供 1.7.3 的 `jukan-1.7.3-win-x64-setup.exe`（NSIS 安装包）、
+  `jukan-1.7.3-win-x64-portable.exe`（便携版）与 `jukan-1.7.3-win-x64.zip`（解压即用）；
+  1.7.4 的 Windows 源码与 Linux 同一份，用根目录 `electron-builder.yml` 构建（`npm install && npm run dist:win`），
+  产物在 `out/`：NSIS 安装包、便携版 exe 与 zip，文件名形如 `jukan-<版本>-win-x64-setup.exe`。
 
 ### 用户数据位置
 

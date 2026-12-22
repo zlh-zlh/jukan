@@ -118,9 +118,13 @@ sudo dpkg -i jukan_1.7.4_amd64.deb && sudo apt -f install
 - 卸载：`sudo apt remove jukan`（用户数据目录不会自动删除）
 - deb 的桌面项已声明 `MimeType=x-scheme-handler/...`，在聚看里开启「屏蔽客户端跳转」后会把九个私有协议关联到聚看
 
-> 安装包需自行构建，见下方「自行构建」。仓库中不含二进制 deb / exe。
+> 安装包已随 GitHub Releases 发布（Linux deb 与 Windows 1.7.3 安装包）；仓库本身不追踪二进制文件，也可按下文自行构建。
 
 ### Windows
+
+GitHub Releases 提供了 1.7.3 的 Windows 安装包（在 Windows 上由作者用 electron-builder 26.18.0 实际打包）：
+`jukan-1.7.3-win-x64-setup.exe`（NSIS 安装包）、`jukan-1.7.3-win-x64-portable.exe`（便携版）、
+`jukan-1.7.3-win-x64.zip`（解压即用）。1.7.4 的 Windows 源码与 Linux 共用同一份仓库，可在 Windows 上自行构建：
 
 用 electron-builder 打包后得到 `out/jukan-<版本>-win-x64-setup.exe`（NSIS 安装包）或
 `out/jukan-<版本>-win-x64-portable.exe`（便携版）或 `out/jukan-<版本>-win-x64.zip`（解压即用）。
@@ -145,15 +149,15 @@ npx electron .
 
 ### Linux deb
 
-发布版源码 ZIP（`jukan-1.7.4-完整打包版.zip`）里已经随附一份 Electron 运行时（`electron/`，约 274MB），
+如果拿到的源码包是「完整打包版」ZIP（目录里随附一份 Electron 运行时 `electron/`，约 274MB），
 解压后在任意 Debian/Ubuntu/Mint 机器上都能直接打包，不需要安装聚看、不需要联网装依赖：
 
 ```bash
-unzip jukan-1.7.4-完整打包版.zip
-cd jukan-1.7.4
-bash build/build-deb.sh          # 不传版本号时读取 package.json 的版本（1.7.4）
+unzip jukan-<版本>-完整打包版.zip
+cd jukan-<版本>
+bash build/build-deb.sh          # 不传版本号时读取 package.json 的版本
 # 也可以显式指定：bash build/build-deb.sh 1.7.4
-# 产物：build/jukan_1.7.4_amd64.deb
+# 产物：build/jukan_<版本>_amd64.deb
 ```
 
 `build-deb.sh` 找 Electron 运行时的顺序：
@@ -210,8 +214,14 @@ npm run dist:win:dir        # 只产出免安装目录 out/win-unpacked
 
 ### 安装包校验
 
-- 文件名：`jukan_1.7.4_amd64.deb`（约 94MB，下载见 GitHub Releases）
-- SHA-256 见对应 Release 说明。
+下载见 GitHub Releases；SHA-256 同时写在对应 Release 说明里。
+
+| 安装包 | 大小 | SHA-256 |
+|---|---|---|
+| `jukan_1.7.4_amd64.deb` | 约 94MB | `c373aafa8eecc01e9037160faf2a7c7ff9d90a0eb2c75f1286672eae5030ab0b` |
+| `jukan-1.7.3-win-x64-setup.exe` | 约 116MB | `f6c3c366ae852384205db04194f500ad07ff36e740738e802905b3c37b241121` |
+| `jukan-1.7.3-win-x64-portable.exe` | 约 106MB | `ed40489e90e59b97b6c55edeb5bf5e0711dac70bcbffeacb68762c5a89b0f6fe` |
+| `jukan-1.7.3-win-x64.zip` | 约 147MB | `1dd54cd2e2af1faaa3f5f6f39eda5f818ba394486766367b65be1b731d05bc2d` |
 
 ---
 
