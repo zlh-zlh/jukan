@@ -95,8 +95,8 @@ check('事件主题表唯一且格式为 域.事件', () => {
   assert.equal(TOPICS.DOWNLOADS_CHANGED, 'downloads.changed')
 })
 
-check('设置 schema：16 项、分组合法、默认值类型匹配（含静音/老片画质增强，无超分/插帧/显卡档位）', () => {
-  assert.equal(SETTINGS_SCHEMA.length, 16)
+check('设置 schema：15 项、分组合法、默认值类型匹配（含静音，无滤镜/超分/插帧/画质增强）', () => {
+  assert.equal(SETTINGS_SCHEMA.length, 15)
   const groupIds = new Set(SETTINGS_GROUPS.map((g) => g.id))
   const keys = new Set()
   for (const item of SETTINGS_SCHEMA) {
@@ -110,9 +110,7 @@ check('设置 schema：16 项、分组合法、默认值类型匹配（含静音
   }
   const byKey = Object.fromEntries(SETTINGS_SCHEMA.map((it) => [it.key, it]))
   assert.equal(byKey.defaultMute.default, false)
-  assert.equal(byKey.clarityBoost.default, 'standard')
-  assert.deepEqual(byKey.clarityBoost.values, ['off', 'soft', 'standard', 'strong'])
-  for (const k of ['superResolution', 'frameInterpolation', 'enhanceVendor', 'gpuInfo']) assert.equal(byKey[k], undefined, `不应再出现 ${k}`)
+  for (const k of ['clarityBoost', 'superResolution', 'frameInterpolation', 'enhanceVendor', 'gpuInfo']) assert.equal(byKey[k], undefined, `不应再出现 ${k}`)
   assert.equal(byKey.userscripts.default, true)
   assert.equal(byKey.userscripts.group, 'general')
   assert.equal(byKey.userscriptAutoUpdate.default, true)

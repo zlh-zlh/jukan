@@ -1,8 +1,8 @@
 {
   "name": "jukan",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "private": true,
-  "description": "聚看 2.0.8：七平台聚合播放器（Electron 45，零运行期依赖）",
+  "description": "聚看 2.0.9：七平台聚合播放器（Electron 45，零运行期依赖）",
   "main": "src/main/bootstrap.mjs",
   "scripts": {
     "start": "electron .",

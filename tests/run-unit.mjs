@@ -859,12 +859,13 @@ check('画面直通：所有功耗档均不挂载超分/插帧/滤镜（避免�
   }
 })
 
-check('老片画质增强：纯直通 CSS/SVG，不隐藏 video、不插覆盖层、不碰定位', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'preload', 'video-clarity.js'), 'utf8')
-  for (const level of ['off', 'soft', 'standard', 'strong']) assert.ok(src.includes(`${level}:`), `缺少档位 ${level}`)
-  for (const forbidden of ['style.opacity', 'createElement(\'canvas\')', 'zIndex', 'position']) assert.ok(!src.includes(forbidden), `不应包含 ${forbidden}`)
-  assert.ok(src.includes('v.style.filter'), '只通过 CSS filter 作用于原视频')
-  assert.ok(src.includes('isLowRes'), '仅对低分辨率片源启用')
+check('无画面滤镜：画质增强脚本已删除，源码不再有任何 clarity / 滤镜注入链路', () => {
+  assert.equal(fs.existsSync(path.join(ROOT, 'src', 'preload', 'video-clarity.js')), false, 'video-clarity.js 应已删除')
+  const paths2 = ['src/main/app.mjs', 'src/main/kernel/paths.mjs', 'src/preload/media-agent-preload.js', 'src/shared/settings-schema.mjs']
+  for (const rel of paths2) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    for (const forbidden of ['clarityBoost', 'claritySource', 'video-clarity', '__jukan_play_cfg']) assert.ok(!src.includes(forbidden), `${rel} 不应包含 ${forbidden}`)
+  }
 })
 
 check('页内自绘收藏按钮：独立 shadow、全屏挂载、自动隐现、隔离世界零 Node 依赖', () => {

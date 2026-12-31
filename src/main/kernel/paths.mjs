@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 export const APP_ROOT = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)))
-export const VERSION = '2.0.8'
+export const VERSION = '2.0.9'
 
 export function home() {
   return process.env.JUKAN_HOME ? path.resolve(process.env.JUKAN_HOME) : path.join(os.homedir(), '.jukan')
@@ -32,11 +32,6 @@ export function preloadPath(name) {
 }
 export function rendererPath(...parts) {
   return path.join(APP_ROOT, 'src', 'renderer', ...parts)
-}
-let clarityCache = ''
-export function claritySource() {
-  if (!clarityCache) clarityCache = fs.readFileSync(preloadPath('video-clarity.js'), 'utf8')
-  return clarityCache
 }
 let favoriteCache = ''
 export function favoriteSource() {

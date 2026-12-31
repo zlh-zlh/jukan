@@ -1,8 +1,8 @@
 /** media-agent（隔离世界 preload）：发现/上报可见主 <video> 状态、执行语义命令、页内自绘收藏按钮桥接。 */
 const { ipcRenderer, webFrame } = require('electron')
-let playCfg = {}; try { playCfg = ipcRenderer.sendSync('play:config-sync') || {}; if (playCfg.claritySource) webFrame.executeJavaScriptInIsolatedWorld(1004, [{ code: `window.__jukanPlayCfg=${JSON.stringify({ clarityBoost: playCfg.clarityBoost, defaultMute: playCfg.defaultMute })};\n${playCfg.claritySource}` }]).catch(() => {}) } catch (_) {}
+let playCfg = {}; try { playCfg = ipcRenderer.sendSync('play:config-sync') || {} } catch (_) {}
 let defaultMute = !!playCfg.defaultMute, explicitMute = false
-ipcRenderer.on('agent:play-config', (_e, c) => { if (c) { defaultMute = !!c.defaultMute; explicitMute = false; try { webFrame.executeJavaScriptInIsolatedWorld(1004, [{ code: `window.dispatchEvent(new CustomEvent("__jukan_play_cfg",{detail:${JSON.stringify(c)}}))` }]) } catch (_) {} } })
+ipcRenderer.on('agent:play-config', (_e, c) => { if (c) { defaultMute = !!c.defaultMute; explicitMute = false } })
 const FAV_TAG = 'jukan_fav_' + Math.random().toString(36).slice(2, 10), favEmit = (c) => { try { webFrame.executeJavaScriptInIsolatedWorld(1004, [{ code: c }]).catch(() => {}) } catch (_) {} }
 const favSync = () => { let s = { ok: false, fav: false, can: false, category: '' }; try { s = ipcRenderer.sendSync('agent:favorite-state') || s } catch (_) {} return s }
 const favPush = (obj) => { favEmit(`document.documentElement&&document.documentElement.setAttribute("data-jukan-fav-res",${JSON.stringify(JSON.stringify(obj))});window.dispatchEvent(new CustomEvent("${FAV_TAG}_st"))`) }
@@ -494,9 +494,10 @@ function readState() {
 }
 
 function report(force) {
+  // 关闭「默认静音」时持续解除站点自带静音与零音量（含自动播放/记住静音）；用户手动静音时不干预
+  if (!defaultMute && !explicitMute) for (const v of collectVideos()) if (!v.paused && !v.ended) { try { if (v.muted) v.muted = false; if (v.volume === 0) v.volume = 1 } catch (_) {} }
   const state = readState()
-  const json = JSON.stringify(state)
-  const now = Date.now()
+  const json = JSON.stringify(state), now = Date.now()
   const playing = state.playing
   const due = now - lastSentAt >= 450
   if (!force && json === lastJson && !(playing && now - lastSentAt >= 1000)) return

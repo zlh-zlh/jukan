@@ -17,7 +17,6 @@ export const SETTINGS_SCHEMA = [
   { key: 'pauseWhenMinimized', group: 'play', type: 'bool', default: false, label: '最小化 / 锁屏暂停播放', desc: '窗口不可见时自动暂停，避免后台白烧解码与 GPU', restart: false },
   { key: 'videoPopup', group: 'play', type: 'bool', default: true, label: '视频弹独立窗', desc: '点开视频页时开独立视频窗', restart: false },
   { key: 'defaultMute', group: 'play', type: 'bool', default: false, label: '默认静音播放', desc: '开启后视频起播保持静音；关闭（默认）时持续解除网页/站点播放器自带的静音与零音量，正常出声', restart: false },
-  { key: 'clarityBoost', group: 'play', type: 'enum', values: ['off', 'soft', 'standard', 'strong'], default: 'standard', label: '老片画质增强', desc: '仅对低分辨率老片源施加轻量锐化与对比度/饱和度提升，不覆盖视频画面、高清片源保持原画；off 完全关闭', restart: false },
   { key: 'globalHotkeys', group: 'play', type: 'bool', default: true, label: '全局热键', desc: '老板键等系统级热键；关掉只保留窗口内热键', restart: false },
   { key: 'startPlatform', group: 'general', type: 'startPlatform', default: 'last', label: '启动平台', desc: 'last = 上次停留的平台', restart: false },
   { key: 'closeToTray', group: 'general', type: 'bool', default: true, label: '关闭到托盘', desc: '点关闭按钮时隐藏到系统托盘，托盘菜单可真正退出', restart: false },

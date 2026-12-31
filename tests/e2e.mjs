@@ -260,24 +260,14 @@ try {
   assert.equal(pickBad.error.code, 'EINVAL')
   ok('原图下载目录可选文件夹：通用行「选择… / 用默认」+ 原图下载区「选择保存位置…」，经 dialog:pickDir 弹系统文件夹框（非法入参 EINVAL）')
 
-  // 播放设置：默认静音 + 老片画质增强；旧的覆盖式超分 / 插帧 / 显卡档位已全部移除
+  // 播放设置：仅保留默认静音；老片画质增强与覆盖式超分 / 插帧 / 显卡档位等滤镜已全部移除
   const playUi = await shell1.eval(`(() => {
     const keys = [...document.querySelectorAll('[data-key]')].map((e) => e.getAttribute('data-key'))
     const btns = [...document.querySelectorAll('#panelBody button')].map((b) => b.textContent.trim())
     return { mute: keys.includes('defaultMute'), clarity: keys.includes('clarityBoost'), sr: keys.includes('superResolution'), fi: keys.includes('frameInterpolation'), vendor: keys.includes('enhanceVendor'), gpu: keys.includes('gpuInfo'), noTasks: !btns.includes('刷新任务') && !btns.includes('清空已结束') && !document.querySelector('.dl-list') }
   })()`)
-  assert.deepEqual(playUi, { mute: true, clarity: true, sr: false, fi: false, vendor: false, gpu: false, noTasks: true })
-  ok('播放设置：默认静音 + 老片画质增强，已移除覆盖式超分 / 插帧 / 显卡档位与显卡提示行')
-
-  const clarityOpts = await shell1.eval(`(() => { const s = document.querySelector('[data-key="clarityBoost"] select'); return s ? [...s.options].map((o) => o.value) : [] })()`)
-  assert.deepEqual(clarityOpts, ['off', 'soft', 'standard', 'strong'])
-  const claritySet = await shell1.eval('window.hub.invoke("settings:update", { patch: { clarityBoost: "strong" } })')
-  assert.equal(claritySet.ok, true)
-  const clarityGet = await shell1.eval('window.hub.invoke("settings:get")')
-  assert.equal(clarityGet.data.values.clarityBoost, 'strong')
-  const clarityBack = await shell1.eval('window.hub.invoke("settings:update", { patch: { clarityBoost: "standard" } })')
-  assert.equal(clarityBack.ok, true)
-  ok('老片画质增强：off / soft / standard / strong 可选，切换即时落盘')
+  assert.deepEqual(playUi, { mute: true, clarity: false, sr: false, fi: false, vendor: false, gpu: false, noTasks: true })
+  ok('播放设置：仅保留默认静音，老片画质增强与超分 / 插帧 / 显卡档位等滤镜全部移除')
 
   const muteSet = await shell1.eval('window.hub.invoke("settings:update", { patch: { defaultMute: true } })')
   assert.equal(muteSet.ok, true)
@@ -405,7 +395,7 @@ try {
   // ---- 2.0.1 功能层：版本 / 热键持久化 / 老板键 / 缩放与全屏 ----
   const boot = await shell1.eval('window.hub.invoke("app:boot")')
   assert.equal(boot.ok, true)
-  assert.equal(boot.data.app.version, '2.0.8')
+  assert.equal(boot.data.app.version, '2.0.9')
   assert.equal(boot.data.hotkeys.length, 12)
   assert.ok(boot.data.hotkeys.some((h) => h.action === 'toggleFullscreen' && h.keys[0] === 'F11'))
   assert.ok(Number.isFinite(boot.data.bootMs) && boot.data.bootMs > 0, 'app:boot 应带冷启动耗时 bootMs')
@@ -413,7 +403,7 @@ try {
   await wait(1200)
   const diagLater = await shell1.eval('window.hub.invoke("diag:snapshot")')
   assert.equal(diagLater.data.bootMs, boot.data.bootMs, 'bootMs 应冻结，不随运行时长漂移')
-  ok(`版本 2.0.8 + 默认热键 ${boot.data.hotkeys.length} 条（含 F11 全屏 / Ctrl+= - 0 缩放）+ 冷启动 ${boot.data.bootMs}ms（1.2 秒后诊断仍为同值）`)
+  ok(`版本 2.0.9 + 默认热键 ${boot.data.hotkeys.length} 条（含 F11 全屏 / Ctrl+= - 0 缩放）+ 冷启动 ${boot.data.bootMs}ms（1.2 秒后诊断仍为同值）`)
 
   const hkUp = await shell1.eval('window.hub.invoke("hotkeys:update", { action: "mute", keys: ["N"] })')
   assert.equal(hkUp.ok, true)
@@ -845,7 +835,7 @@ try {
   assert.equal(visual.paused, false, '原 video 正常播放')
   ok(`画面直通：无增强覆盖层、原 video opacity="${visual.opacity}" 且正常播放（优酷类复杂容器不再黑屏）`)
 
-  // 老片画质增强：仅对低分辨率视频施加直通滤镜，不隐藏 video、不插覆盖层；关掉即恢复原画
+  // 2.0.9：不注入任何画质滤镜/增强脚本，低清片源保持原画直通
   await page.eval(`(async () => {
     const c = document.createElement('canvas'); c.width = 320; c.height = 180
     const ctx = c.getContext('2d'); ctx.fillStyle = '#6699cc'; ctx.fillRect(0, 0, 320, 180)
@@ -856,24 +846,16 @@ try {
     await v.play().catch(() => {})
     return true
   })()`)
-  await waitFor(async () => {
-    const r = await page.eval(`(() => { const v = [...document.querySelectorAll('video')].find((x) => x.srcObject); return v ? v.style.filter : '' })()`)
-    return r.includes('contrast')
-  }, { timeout: 5000, label: '低清老片自动获得直通画质增强' })
-  const clarityLive = await page.eval(`(() => {
+  await wait(1200)
+  const noFilter = await page.eval(`(() => {
     const v = [...document.querySelectorAll('video')].find((x) => x.srcObject)
-    return { filter: v.style.filter, opacity: v.style.opacity, overlay: document.querySelectorAll('canvas[data-jukan-enhance], [data-jukan-clarity]').length }
+    return { filter: v ? v.style.filter : 'gone', opacity: v ? v.style.opacity : 'gone', overlay: document.querySelectorAll('[data-jukan-clarity], [data-jukan-enhance], #jukan-clarity-svg, #jukan-clarity-filter').length }
   })()`)
-  assert.equal(clarityLive.opacity, '', '增强不得隐藏原视频')
-  assert.equal(clarityLive.overlay, 0, '增强不得插入覆盖 canvas')
-  await shell2.eval('window.hub.invoke("settings:update", { patch: { clarityBoost: "off" } })')
-  await waitFor(async () => {
-    const f = await page.eval(`(() => { const v = [...document.querySelectorAll('video')].find((x) => x.srcObject); return v ? v.style.filter : 'gone' })()`)
-    return f === ''
-  }, { timeout: 5000, label: '关闭增强后恢复原画' })
-  await shell2.eval('window.hub.invoke("settings:update", { patch: { clarityBoost: "standard" } })')
+  assert.equal(noFilter.filter, '', '低清片源不得被施加任何 CSS 滤镜')
+  assert.equal(noFilter.opacity, '', '原视频 opacity 不得被改写')
+  assert.equal(noFilter.overlay, 0, '页面不得注入任何增强/滤镜节点')
   await page.eval(`(() => { const v = [...document.querySelectorAll('video')].find((x) => x.srcObject); if (v) { v.srcObject = null; v.remove() } })()`)
-  ok('老片画质增强：低清片源直通锐化/对比度提升、不隐藏原视频，切 off 立即恢复原画')
+  ok('无画面滤镜：低清片源保持原画，不注入 CSS 滤镜、SVG 或覆盖层')
 
   // 声音策略：设置已关闭静音时，站点播放器自带的静音 / 零音量会被持续解除
   await page.eval(`(() => { const v = document.getElementById('v'); v.muted = true; v.volume = 0; return true })()`)
@@ -1369,13 +1351,13 @@ fetch('/x/opus').then(function (r) { return r.json() }).then(function () { windo
     const man3 = JSON.parse(fs.readFileSync(path.join(tmp3, 'home3', 'install-manifest.json'), 'utf8'))
     const low = (s) => path.resolve(String(s)).toLowerCase()
     assert.equal(man3.schema, 1)
-    assert.equal(man3.version, '2.0.8')
+    assert.equal(man3.version, '2.0.9')
     assert.equal(man3.install.packaged, false, '开发态不登记安装目录')
     assert.ok(man3.entries.some((e) => e.kind === 'user' && low(e.path) === low(path.join(tmp3, 'home3'))), '登记数据目录')
     assert.ok(man3.entries.some((e) => e.kind === 'cache' && low(e.path) === low(path.join(tmp3, 'home3', 'logs'))), '登记日志缓存目录')
     assert.ok(man3.entries.some((e) => e.kind === 'user' && low(e.path) === low(path.join(tmp3, 'profile3'))), '登记 Electron userData 目录')
     assert.ok(!man3.entries.some((e) => e.kind === 'program'), '未打包运行不把源码目录登记为安装目录')
-    ok('安装清单：启动时写入 install-manifest.json，登记数据目录/日志缓存/Electron userData（版本号 2.0.8）')
+    ok('安装清单：启动时写入 install-manifest.json，登记数据目录/日志缓存/Electron userData（版本号 2.0.9）')
   } finally {
     pageB && pageB.close()
     shell3 && shell3.close()
@@ -1399,7 +1381,7 @@ fetch('/x/opus').then(function (r) { return r.json() }).then(function () { windo
   const outsideFile = path.join(tmp3, 'outside-keep.txt')
   fs.writeFileSync(outsideFile, 'keep')
   const cleanMan = {
-    schema: 1, app: 'jukan', version: '2.0.8',
+    schema: 1, app: 'jukan', version: '2.0.9',
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     install: { dir: '', exe: '', packaged: false },
     entries: [
@@ -1439,7 +1421,7 @@ fetch('/x/opus').then(function (r) { return r.json() }).then(function () { windo
   fs.writeFileSync(path.join(purgeHome, 'logs', 'a.log'), 'x')
   fs.writeFileSync(path.join(purgeHome, 'settings.json'), '{}')
   fs.writeFileSync(path.join(purgeHome, 'install-manifest.json'), JSON.stringify({
-    schema: 1, app: 'jukan', version: '2.0.8',
+    schema: 1, app: 'jukan', version: '2.0.9',
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     install: { dir: '', exe: '', packaged: false },
     entries: [

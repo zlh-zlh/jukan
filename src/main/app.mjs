@@ -1,5 +1,5 @@
 import { app, ipcMain, session, shell, dialog, webContents } from 'electron'
-import { VERSION, preloadPath, assetsDir, claritySource, favoriteSource } from './kernel/paths.mjs'
+import { VERSION, preloadPath, assetsDir, favoriteSource } from './kernel/paths.mjs'
 import { bus } from './kernel/bus.mjs'
 import { createRouter } from './kernel/ipc.mjs'
 import { createPowerManager } from './kernel/power.mjs'
@@ -330,8 +330,8 @@ export async function start({ bootFlags = [] } = {}) {
   bus.onAny((topic, payload) => router.broadcast(topic, payload))
   bus.on(TOPICS.SETTINGS_CHANGED, ({ changed }) => {
     if (changed.includes('globalHotkeys')) hotkeys.registerGlobal()
-    if (changed.some((k) => k === 'defaultMute' || k === 'clarityBoost')) {
-      const cfg = { defaultMute: !!settings.get('defaultMute'), clarityBoost: settings.get('clarityBoost') }
+    if (changed.includes('defaultMute')) {
+      const cfg = { defaultMute: !!settings.get('defaultMute') }
       for (const wc of webContents.getAllWebContents()) if (!wc.isDestroyed()) wc.send('agent:play-config', cfg)
     }
     power.evaluate()
@@ -368,7 +368,7 @@ export async function start({ bootFlags = [] } = {}) {
   })
   ipcMain.on('agent:state', (event, payload) => sessions.handleState(event.sender, payload))
   ipcMain.on('agent:result', (event, msg) => sessions.handleResult(event.sender, msg))
-  ipcMain.on('play:config-sync', (event) => { event.returnValue = { defaultMute: !!settings.get('defaultMute'), clarityBoost: settings.get('clarityBoost'), claritySource: claritySource(), favoriteSource: favoriteSource() } })
+  ipcMain.on('play:config-sync', (event) => { event.returnValue = { defaultMute: !!settings.get('defaultMute'), favoriteSource: favoriteSource() } })
   // 壳层输入框聚焦/失焦（只认主窗 webContents）：决定单键窗口热键是否让位
   ipcMain.on('shell:editable', (event, val) => {
     if (isMainShell(event.sender)) shellEditable = !!val
