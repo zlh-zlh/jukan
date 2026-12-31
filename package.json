@@ -1,20 +1,17 @@
 {
   "name": "jukan",
-  "version": "1.7.4",
+  "version": "2.0.8",
   "private": true,
-  "description": "聚看 Jukan —— 腾讯视频 / 爱奇艺 / 优酷 / 哔哩哔哩 / 抖音 五站合一的桌面外壳",
-  "main": "main.js",
+  "description": "聚看 2.0.8：七平台聚合播放器（Electron 45，零运行期依赖）",
+  "main": "src/main/bootstrap.mjs",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win --x64 --config electron-builder.yml",
-    "dist:win:dir": "electron-builder --dir --win --x64 --config electron-builder.yml",
-    "deb": "bash build/build-deb.sh"
+    "test": "node tests/run-unit.mjs && node tests/run-contract.mjs && node tests/run-architecture.mjs",
+    "e2e": "node tests/e2e.mjs",
+    "sim": "node tests/ui-sim.mjs"
   },
   "author": {
     "name": "zlh-zlh"
   },
-  "license": "MIT",
-  "devDependencies": {
-    "electron-builder": "^26.18.0"
-  }
+  "license": "MIT"
 }

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'" />
+  <title>聚看 · 继续观看</title>
+  <link rel="stylesheet" href="./resume.css" />
+</head>
+<body>
+  <div id="bar" class="bar" role="dialog" aria-label="继续观看提示">
+    <div class="info">
+      <div class="line1"><span id="rTime">上次看到 00:00</span><span class="dot">·</span><span id="rTitle" class="title">继续观看</span></div>
+      <div class="line2">继续上次的进度，或从头开始播放</div>
+    </div>
+    <div class="acts">
+      <button id="btnResume" class="btn primary" type="button">继续播放</button>
+      <button id="btnRestart" class="btn ghost" type="button">从头播放</button>
+    </div>
+  </div>
+  <script type="module" src="./resume.mjs"></script>
+</body>
+</html>

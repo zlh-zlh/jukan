@@ -1,19 +1,12 @@
-# 爱奇艺 · 后台优化台账
+# 爱奇艺（iqiyi）平台包
 
-**借鉴来源**：爱奇艺 for Linux 14.10.0（otohime 移植，Electron 41.1.0）——一个把「网页版套壳」做到工程化极致的参考实现。
-
-## 已在 1.4.0 落地（默认开启）
-
-这四项是上一轮已经实现并验证的，此处登记为配置台账：
-
-1. **CDN/图片请求修正** —— 修 `https://[IPv6]:80` 握手失败、http 图片升级 https。实现在 `src/iqiyi-patch.js`。
-2. **视频画面快照** —— 右键保存当前播放画面，优先 `<video>` 原始帧。实现在 `src/iqiyi-patch.js` + `main.js`。
-3. **登录态保活** —— 会话 cookie 转 180 天持久项。实现在 `src/iqiyi-patch.js`。
-4. **窗口状态持久化 + 显示兜底** —— 公共增强，记住窗口尺寸/位置。实现在 `src/winstate.js`。
-
-## 边界
-
-- 这些能力只挂在 `persist:iqiyi`，其他五个平台零影响。
-- 改本文件夹 `config.json` 的开关**不会**自动改已写死在 patch 里的行为（本平台是台账性质，开关仅记录状态）；要真改需同步 `src/iqiyi-patch.js`。
-
-详细分析见工作区报告：`优酷爱奇艺-已装客户端分析与聚看重构方案.md`。
+- `index.mjs`：频道 / 搜索 / 视频窗规则 / 登录 cookie 名表 / capabilities。
+- `inject/ad-pause.js`：暂停广告层隐藏（`capabilities.adPauseBlock`）。
+  - 证据：2026-12-23 实测，暂停后出现 `.maxPauseAd-container` 等广告层与右侧会员购买面板。
+  - 处理：隔离世界脚本隐藏广告层（含其中 `video/audio` 暂停静音）；右侧面板仅在暂停广告存在时隐藏，广告移除后恢复；点画面空白可恢复播放。
+  - 失效检测：暂停仍弹广告时核对选择器是否改名；失效静默降级。
+- `patch/session.mjs`：会话补丁（`capabilities.sessionKeep`，迁自 1.8 借鉴的官方客户端做法）。
+  - 请求修正：CDN 在 IPv6 下返回 `https://[addr]:80` 必握手失败 → 纠正为 `http:80`；`iqiyipic.com` 图片被混合内容拦截时 http 升级 https。
+  - 登录保活：把 `QIR/QC/auth/...` 等登录语义的会话 cookie 转成 180 天持久 cookie，减少重登。「清 cookie 后请重启聚看让补丁重新绑定。」
+  - 失效检测：若页面无法播放且 CDN 请求异常，先看是否该补丁引起；删除本文件对应能力开关即可停用。
+- 客户端跳转守卫（`capabilities.clientJump`）：同腾讯说明。

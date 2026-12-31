@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+  <title>聚看</title>
+  <link rel="stylesheet" href="./shell.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand" title="聚看 — 多平台聚合播放器">
+        <img class="brand-logo" src="./brand/glyph.svg" alt="" aria-hidden="true" draggable="false" />
+        <span class="brand-name">聚看</span>
+      </div>
+      <nav id="tabs" class="tabs" role="tablist" aria-label="平台"></nav>
+      <div class="searchbox" role="search">
+        <div class="search-field">
+          <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input id="q" type="search" placeholder="搜索当前平台" aria-label="搜索当前平台" autocomplete="off" spellcheck="false" />
+        </div>
+        <button id="btnSearch" class="btn search-btn" aria-label="搜索" title="搜索当前平台">搜索</button>
+      </div>
+      <div class="topactions">
+        <button id="btnFav" class="btn ghost top-btn" title="收藏当前视频 (F)" aria-label="收藏当前视频" aria-pressed="false">
+          <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.2 2.7 5.6 6.1.9-4.4 4.3 1.1 6-5.5-2.9-5.5 2.9 1.1-6-4.4-4.3 6.1-.9z" /></svg>
+        </button>
+        <button id="btnTop" class="btn ghost top-btn" title="窗口置顶 (T)" aria-label="窗口置顶" aria-pressed="false">
+          <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5" /><path d="M7 4h10l-1.5 6 2.5 3H6l2.5-3z" /></svg>
+        </button>
+        <button id="btnSettings" class="btn ghost top-btn" aria-label="设置" title="设置">
+          <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" /></svg>
+        </button>
+        <button id="btnLibrary" class="btn ghost top-btn" title="观看记录" aria-label="观看记录">
+          <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+        </button>
+        <div class="winbtns">
+          <button id="btnMin" class="wbtn" title="最小化" aria-label="最小化">
+            <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+          </button>
+          <button id="btnMax" class="wbtn" title="最大化" aria-label="最大化">
+            <svg class="ico-svg ico-square" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+            <svg class="ico-svg ico-restore" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="8" width="11" height="11" rx="2" /><path d="M9 5h8a2 2 0 0 1 2 2v8" /></svg>
+          </button>
+          <button id="btnClose" class="wbtn danger" title="关闭" aria-label="关闭">
+            <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="stage">
+      <div class="stage-hint">
+        <img class="stage-logo" src="./brand/logo.svg" alt="" aria-hidden="true" draggable="false" />
+        <div class="hint-title">聚看 2.0</div>
+        <div class="hint-sub" id="hintSub">多平台汇聚 · 一站观看</div>
+      </div>
+      <section id="favoritesView" class="fav-view" hidden aria-label="收藏"></section>
+      <div id="stageLoading" class="stage-loading" hidden role="status" aria-live="polite">
+        <img class="loading-logo" src="./brand/logo.svg" alt="" aria-hidden="true" draggable="false" />
+        <div class="spinner" aria-hidden="true"></div>
+        <div class="loading-title" id="loadingTitle">正在打开页面</div>
+        <div class="loading-sub" id="loadingSub">首次加载页面资源，马上就好…</div>
+        <div class="loading-track" aria-hidden="true"><span></span></div>
+      </div>
+    </main>
+
+    <section id="panel" class="panel" role="dialog" aria-label="设置与观看记录" hidden>
+      <div class="panel-head">
+        <div class="panel-tabs" role="tablist" aria-label="面板">
+          <button id="ptabSettings" class="ptab" data-panel="settings" role="tab" aria-selected="false">设置</button>
+          <button id="ptabLibrary" class="ptab" data-panel="library" role="tab" aria-selected="false">观看记录</button>
+        </div>
+        <div class="panel-title" id="panelTitle">设置</div>
+        <button id="btnPanelClose" class="btn ghost close-panel" aria-label="关闭面板" title="关闭 (Esc)">
+          <svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg><span>关闭</span>
+        </button>
+      </div>
+      <div id="panelBody" class="panel-body"></div>
+    </section>
+
+    <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  </div>
+  <script type="module" src="./shell.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #131a2e; overflow: hidden; }
+body { font: 13px/1.4 "Inter", "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif; color: #f1f5fb; -webkit-user-select: none; user-select: none; }
+.bar {
+  height: 100%; display: flex; align-items: center; gap: 12px; padding: 0 14px;
+  border: 0; border-top: 1px solid rgba(109, 141, 255, 0.4); border-radius: 0;
+  background: linear-gradient(135deg, #1b2442 0%, #131a2e 100%);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  -webkit-app-region: drag;
+}
+.bar::before {
+  content: ""; flex: 0 0 auto; width: 4px; height: 32px; border-radius: 4px;
+  background: linear-gradient(180deg, #38bdf8, #818cf8);
+}
+.info { flex: 1; min-width: 0; }
+.line1 { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; overflow: hidden; }
+#rTime { color: #7dd3fc; font-weight: 600; flex: 0 0 auto; }
+.dot { color: #64748b; flex: 0 0 auto; }
+.title { color: #f1f5fb; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.line2 { margin-top: 4px; font-size: 11px; color: #94a3b8; }
+.acts { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+.btn { height: 31px; padding: 0 12px; border-radius: 9px; border: 1px solid transparent; font-size: 12px; font-weight: 500; cursor: pointer; transition: filter 0.15s, background-color 0.15s; }
+.btn:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.btn.primary { background: linear-gradient(135deg, #60a5fa, #818cf8); color: #0b1224; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: rgba(255, 255, 255, 0.03); color: #dbe4f5; border-color: rgba(148, 163, 184, 0.26); }
+.btn.ghost:hover { background: rgba(255, 255, 255, 0.09); }
